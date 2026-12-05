@@ -37,7 +37,15 @@ async function fixture() {
         }
     });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    return { state, base: `http://127.0.0.1:${server.address().port}`, close: () => new Promise(resolve => server.close(resolve)) };
+    return {
+        state,
+        base: `http://127.0.0.1:${server.address().port}`,
+        close: () => new Promise((resolve, reject) => {
+            server.close(error => error ? reject(error) : resolve());
+            // Stop accepting requests before dropping any connections the browser still holds open.
+            server.closeAllConnections();
+        })
+    };
 }
 async function open(page, base) {
     await page.goto(base);
