@@ -40,6 +40,13 @@ public interface ILibraryRepository : IAsyncDisposable
     Task ApplySourceChangesAsync(Source source, IReadOnlyList<Track> tracks, IReadOnlyCollection<long> unavailable,
         bool allUnavailable = false, CancellationToken ct = default);
     Task<Track?> TrackAsync(long account, Guid id, CancellationToken ct = default);
+    async Task<IReadOnlyList<Track>> TracksByIdAsync(long account, IReadOnlyCollection<Guid> ids, CancellationToken ct = default)
+    {
+        var tracks = new List<Track>();
+        foreach (var id in ids.Distinct())
+            if (await TrackAsync(account, id, ct) is { } track) tracks.Add(track);
+        return tracks;
+    }
     Task<Guid[]> QueueTrackIdsAsync(long account, LibrarySearchRequest request, CancellationToken ct = default);
     Task<LibraryGroup[]> GroupsAsync(long account, LibrarySearchRequest request, string kind, CancellationToken ct = default)
         => LibraryDiscovery.GroupsFallbackAsync(this, account, request, kind, ct);

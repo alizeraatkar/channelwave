@@ -4,6 +4,9 @@ using System.Text.Json;
 using ChannelWave.Core;
 using ChannelWave.Storage.Sqlite;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Xunit;
 
 namespace ChannelWave.Core.Tests;
@@ -135,6 +138,69 @@ public sealed class DiscoveryTests
     }
 
     private static void Cleanup(string path) { SqliteConnection.ClearAllPools(); foreach (var suffix in new[] { "", "-wal", "-shm" }) if (File.Exists(path + suffix)) File.Delete(path + suffix); }
+
+    [Fact]
+    public async Task Added_newest_pages_agree_with_search_for_legacy_dates_offsets_and_ties()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "channelwave-newest-" + Guid.NewGuid() + ".sqlite");
+        var baseline = DateTimeOffset.UnixEpoch.AddYears(50);
+        var latest = baseline.AddTicks(1);
+        Track[] tracks = [Track(1), Track(2) with { AddedAt = latest.ToOffset(TimeSpan.FromMinutes(210)) },
+            Track(3) with { AddedAt = latest }, Track(4) with { AddedAt = baseline.AddTicks(-1) }, Track(10),
+            Track(100) with { AddedAt = baseline }, Track(5) with { AddedAt = DateTimeOffset.UnixEpoch.AddTicks(-1) }];
+        try
+        {
+            await using (var previous = new LibraryDb(new DbContextOptionsBuilder<LibraryDb>().UseSqlite("Data Source=" + path).Options))
+            {
+                var migration = previous.Database.GetMigrations().Single(id => id.EndsWith("_MetadataMediaLookup"));
+                await previous.GetService<IMigrator>().MigrateAsync(previous.GetService<IMigrationsIdGenerator>().GetName(migration), Token);
+            }
+            await using (var connection = new SqliteConnection("Data Source=" + path))
+            {
+                await connection.OpenAsync(Token);
+                foreach (var track in tracks)
+                {
+                    await using var command = connection.CreateCommand();
+                    command.CommandText = "INSERT INTO Tracks VALUES(7,@identity,@id,@search,@json)";
+                    command.Parameters.AddWithValue("@identity", track.Identity);
+                    command.Parameters.AddWithValue("@id", track.Id.ToString().ToUpperInvariant());
+                    command.Parameters.AddWithValue("@search", track.SearchText);
+                    var json = JsonSerializer.Serialize(track);
+                    if (track.Id == tracks[^1].Id) json = json.Replace("+00:00", "Z", StringComparison.Ordinal);
+                    command.Parameters.AddWithValue("@json", json);
+                    await command.ExecuteNonQueryAsync(Token);
+                }
+            }
+            await using var db = new SqliteLibrary(path);
+            await db.InitializeAsync(Token);
+            await db.SaveStateAsync(7, LibraryDiscovery.BaselineKey, JsonSerializer.Serialize(baseline), Token);
+
+            var request = new LibrarySearchRequest(new(), Order: LibraryOrder.AddedNewest, Limit: 2);
+            var expected = await db.QueueTrackIdsAsync(7, request, Token);
+            var requested = await db.TracksByIdAsync(7, [tracks[1].Id, tracks[1].Id, tracks[4].Id, Guid.NewGuid()], Token);
+            Assert.Equal(new[] { tracks[1].Id, tracks[2].Id, tracks[0].Id, tracks[4].Id, tracks[5].Id, tracks[3].Id, tracks[6].Id }, expected);
+            for (var offset = 0; offset <= tracks.Length; offset++)
+            {
+                var page = await db.SearchAsync(7, request with { Offset = offset }, Token);
+                var liked = await db.SearchAsync(7, request with { Criteria = new(LikedOnly: true), Offset = offset }, Token);
+                Assert.Equal(expected.Skip(offset).Take(2), page.Select(track => track.Id));
+                Assert.Equal(expected.Where(id => tracks.Single(track => track.Id == id).Favorite).Skip(offset).Take(2),
+                    liked.Select(track => track.Id));
+            }
+            await db.SetFavoriteAsync(7, tracks[1].Id, false, Token);
+            await db.SetFavoriteAsync(7, tracks[2].Id, true, Token);
+            await db.SetLocalMetadataAsync(7, tracks[2].Id, "Edited title", null, Token);
+            var updated = await db.SearchAsync(7, request with { Favorites = true }, Token);
+            Assert.Equal(new[] { tracks[2].Id, tracks[4].Id }, updated.Select(track => track.Id));
+            Assert.Equal("Edited title", updated[0].Title);
+            Assert.Equal(2, requested.Count);
+            Assert.Contains(requested, track => track.Id == tracks[4].Id);
+            Assert.Empty(await db.TracksByIdAsync(8, [tracks[1].Id], Token));
+            await db.RemoveSourceAsync(7, 100, Token);
+            Assert.Empty(await db.SearchAsync(7, request with { Favorites = true }, Token));
+        }
+        finally { Cleanup(path); }
+    }
 
     [Fact]
     public async Task Sqlite_library_reads_leave_the_calling_thread_and_cancel_a_superseded_query()

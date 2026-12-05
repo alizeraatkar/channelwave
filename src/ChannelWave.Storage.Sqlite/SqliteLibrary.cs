@@ -54,6 +54,7 @@ public sealed class InitialLibrary : Migration
 
 public sealed partial class SqliteLibrary(string path) : ILibraryRepository, IListeningStore
 {
+    private const string AddedBaselineDocumentKey = "state:" + LibraryDiscovery.BaselineKey;
     private static readonly System.Diagnostics.ActivitySource searchActivity = new("ChannelWave.Sqlite.Search");
     private sealed record SearchCache(DateTimeOffset AddedBaseline, Dictionary<Guid, LibrarySearchRow> Rows);
     private readonly Dictionary<long, SearchCache> searchRows = [];
@@ -149,6 +150,26 @@ public sealed partial class SqliteLibrary(string path) : ILibraryRepository, ILi
             return json is null ? null : JsonSerializer.Deserialize<Track>(json);
         }, ct);
 
+    public Task<IReadOnlyList<Track>> TracksByIdAsync(long account, IReadOnlyCollection<Guid> ids, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        return ids.Count == 0 ? Task.FromResult<IReadOnlyList<Track>>([])
+            : Task.Run<IReadOnlyList<Track>>(async () => (await ReadTracksByIdAsync(account, ids, ct)).Values.ToArray(), ct);
+    }
+
+    private async Task<Dictionary<Guid, Track>> ReadTracksByIdAsync(long account, IEnumerable<Guid> ids, CancellationToken ct)
+    {
+        var found = new Dictionary<Guid, Track>();
+        await using var db = Open();
+        foreach (var batch in ids.Distinct().Chunk(500))
+        {
+            var json = await db.Tracks.AsNoTracking().Where(x => x.Account == account && batch.Contains(x.Id)).Select(x => x.Json).ToArrayAsync(ct);
+            foreach (var value in json) { var track = JsonSerializer.Deserialize<Track>(value)!; found[track.Id] = track; }
+        }
+        ct.ThrowIfCancellationRequested();
+        return found;
+    }
+
     public async Task<long[]> SourceMessageIdsAsync(long account, long chat, long before = 0, CancellationToken ct = default)
     {
         await using var db = Open();
@@ -213,12 +234,14 @@ public sealed partial class SqliteLibrary(string path) : ILibraryRepository, ILi
     {
         using var activity = searchActivity.StartActivity("Search tracks");
         request.Validate();
-        if (!request.Criteria.IsActive && !request.Favorites && request.Chat is null && request.Playlist is null
-            && request.Order is null && request.ArtistKey is null && request.AlbumKey is null && request.OfflineIds is null)
+        var newestPage = request.Order == LibraryOrder.AddedNewest && (!request.Criteria.IsActive
+            || request.Criteria.LikedOnly && !(request.Criteria with { LikedOnly = false }).IsActive);
+        var identityPage = request.Order is null && !request.Criteria.IsActive && !request.Favorites;
+        if ((newestPage || identityPage) && request.Chat is null && request.Playlist is null
+            && request.ArtistKey is null && request.AlbumKey is null && request.OfflineIds is null)
         {
-            // The primary key already orders an account's library. Opening its
-            // first page must not normalize or deserialize the whole collection.
             await using var db = Open();
+            if (newestPage) return await ReadNewestPageAsync(db, account, request, ct);
             var page = await db.Tracks.AsNoTracking().Where(x => x.Account == account)
                 .OrderBy(x => x.Identity).Skip(request.Offset).Take(request.Limit).Select(x => x.Json).ToArrayAsync(ct);
             var tracks = page.Select(json => JsonSerializer.Deserialize<Track>(json)!).ToArray();
@@ -227,14 +250,7 @@ public sealed partial class SqliteLibrary(string path) : ILibraryRepository, ILi
         }
         var ids = LibrarySearch.Select(await ReadSearchRowsAsync(account, ct), request, ct);
         ct.ThrowIfCancellationRequested();
-        var found = new Dictionary<Guid, Track>();
-        await using var hydration = Open();
-        foreach (var batch in ids.Chunk(500))
-        {
-            var json = await hydration.Tracks.AsNoTracking().Where(x => x.Account == account && batch.Contains(x.Id)).Select(x => x.Json).ToArrayAsync(ct);
-            foreach (var value in json) { var track = JsonSerializer.Deserialize<Track>(value)!; found[track.Id] = track; }
-        }
-        ct.ThrowIfCancellationRequested();
+        var found = await ReadTracksByIdAsync(account, ids, ct);
         return ids.Where(found.ContainsKey).Select(id => found[id]).ToArray();
     }
 
@@ -374,7 +390,10 @@ public sealed partial class SqliteLibrary(string path) : ILibraryRepository, ILi
         }
         finally { writes.Release(); }
     }
-    public async Task<IReadOnlyList<Track>> PendingMetadataAsync(long account, DateTimeOffset now, int limit = 50, CancellationToken ct = default)
+    public Task<IReadOnlyList<Track>> PendingMetadataAsync(long account, DateTimeOffset now, int limit = 50, CancellationToken ct = default)
+        => Task.Run(() => ReadPendingMetadataAsync(account, now, limit, ct), ct);
+
+    private async Task<IReadOnlyList<Track>> ReadPendingMetadataAsync(long account, DateTimeOffset now, int limit, CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
         var pending = new List<Track>();
@@ -463,11 +482,10 @@ public sealed partial class SqliteLibrary(string path) : ILibraryRepository, ILi
 
     private static async Task<DateTimeOffset> EnsureAddedBaselineAsync(LibraryDb db, long account, CancellationToken ct)
     {
-        var key = "state:" + LibraryDiscovery.BaselineKey;
-        var saved = await db.Documents.FindAsync([account, key], ct);
+        var saved = await db.Documents.FindAsync([account, AddedBaselineDocumentKey], ct);
         if (saved is not null) return JsonSerializer.Deserialize<DateTimeOffset>(saved.Json);
         var now = DateTimeOffset.UtcNow;
-        await PutDocument(db, account, key, JsonSerializer.Serialize(now), ct);
+        await PutDocument(db, account, AddedBaselineDocumentKey, JsonSerializer.Serialize(now), ct);
         return now;
     }
     private static async Task PutDocument(LibraryDb db, long account, string key, string json, CancellationToken ct)

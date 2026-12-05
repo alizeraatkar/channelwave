@@ -69,6 +69,12 @@ public sealed partial class BrowserLibrary(BrowserBridge bridge) : ILibraryRepos
         var json = await (await bridge.ModuleAsync()).InvokeAsync<string?>("readTrack", ct, account, id);
         return json is null ? null : JsonSerializer.Deserialize<Track>(json, JsonOptions);
     }
+    public async Task<IReadOnlyList<Track>> TracksByIdAsync(long account, IReadOnlyCollection<Guid> ids, CancellationToken ct = default)
+    {
+        if (ids.Count == 0) return [];
+        var json = await (await bridge.ModuleAsync()).InvokeAsync<string>("readTracksById", ct, account, ids.Distinct().ToArray());
+        return JsonSerializer.Deserialize<Track[]>(json, JsonOptions)!;
+    }
     public async Task<long[]> SourceMessageIdsAsync(long account, long chat, long before = 0, CancellationToken ct = default)
         => await (await bridge.ModuleAsync()).InvokeAsync<long[]>("sourceMessageIds", ct, account, chat, before);
     public async Task<Guid[]> QueueTrackIdsAsync(long account, LibrarySearchRequest request, CancellationToken ct = default)

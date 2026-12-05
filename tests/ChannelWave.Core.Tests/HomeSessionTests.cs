@@ -53,6 +53,30 @@ public sealed class HomeSessionTests
     }
 
     [Fact]
+    public async Task Automatic_metadata_arriving_during_new_load_is_applied_without_restarting_the_read()
+    {
+        var state = new HomeSessionState();
+        var entry = state.Get(700, "new", false, "query");
+        var track = new ChannelWave.Core.Track(Guid.NewGuid(), new(700, 1, 1, "Source", false),
+            new("remote", "unique", 1, "song.mp3", "audio/mpeg", 100), "Title", "Artist", "Title", "Artist", 60, DateTimeOffset.UnixEpoch);
+        var started = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource<HomeCollectionSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pending = state.ReadAsync(entry, false, (_, ct) => { started.SetResult(ct); return finish.Task; });
+        var token = await started.Task;
+
+        state.UpdateTracks([track with { EmbeddedMetadata = new(Title: "Enriched") }], automatic: true);
+        finish.SetResult(new([track with { Favorite = true }], []));
+        await pending;
+        await state.ReadAsync(entry, false, (_, _) => throw new InvalidOperationException("New should use its warm snapshot"));
+
+        Assert.False(token.IsCancellationRequested);
+        Assert.Null(entry.Error);
+        var refreshed = Assert.Single(entry.Snapshot!.Items);
+        Assert.Equal("Enriched", refreshed.Title);
+        Assert.True(refreshed.Favorite);
+    }
+
+    [Fact]
     public async Task Concurrent_views_share_one_read_and_warm_views_do_not_read_again()
     {
         var session = new HomeSessionState();

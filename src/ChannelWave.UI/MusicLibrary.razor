@@ -409,6 +409,24 @@
         if (SameTrack(previewTrack, track)) previewTrack = track;
         previewSequence = previewSequence.Select(t => SameTrack(t, track) ? track : t).ToArray();
     }
+    public bool UpdatePresentedMetadata(IReadOnlyDictionary<Guid, Track> updates)
+    {
+        var changed = false;
+        if (editingTrack is { } editing && updates.TryGetValue(editing.Id, out var editingUpdate))
+        {
+            editingTrack = HomeSessionState.MergeMetadata(editing, editingUpdate);
+            changed |= !ReferenceEquals(editing, editingTrack);
+        }
+        if (previewTrack is { } preview && updates.TryGetValue(preview.Id, out var previewUpdate))
+        {
+            previewTrack = HomeSessionState.MergeMetadata(preview, previewUpdate);
+            changed |= !ReferenceEquals(preview, previewTrack);
+        }
+        var sequence = HomeSessionState.ApplyMetadata(previewSequence, updates);
+        changed |= !ReferenceEquals(previewSequence, sequence);
+        previewSequence = sequence;
+        return changed;
+    }
     protected override void OnInitialized() { Transfers.Changed += TransfersChanged; playingSequence = Playback.PlayingSequence; Playback.Changed += PlaybackChanged; }
     private void PlaybackChanged()
     {

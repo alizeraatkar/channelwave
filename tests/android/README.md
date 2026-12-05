@@ -27,9 +27,71 @@ whether that foreground launch was needed alongside the unmodified device report
 
 ## Library and search performance
 
+### Before and after list loading
+
+Use the isolated Debug fixture and the same dedicated Android 16 x64 emulator in
+portrait for both builds. Work from the checkout containing the list-loading
+fixes. For the before APK, check out the parent of the reviewed performance
+change and copy in only the current fixture source. The parent already has the
+same managed trace scopes. Build and sign both APKs with the same options and
+debug key. Use the SDK, JDK, and TDLib setup below.
+
+```powershell
+$after = (Get-Location).Path
+$before = Join-Path (Split-Path $after -Parent) 'channelwave-list-loading-before'
+git worktree add --detach $before fb89d8ffd17c4c3f3254c95daafae7d74835979b
+Copy-Item "$after/tests/android/LibraryPerformanceFixture.cs" "$before/tests/android/LibraryPerformanceFixture.cs"
+Get-FileHash "$before/tests/android/LibraryPerformanceFixture.cs", "$after/tests/android/LibraryPerformanceFixture.cs"
+```
+
+In the updated checkout, run `npm ci`. Install the before APK, then seed once
+with metadata paused. Wait for `Fixture ready` in the current process's
+`ChannelWavePerf` log before taking the snapshot.
+
+```powershell
+$app = 'dev.channelwave.app.performance'
+$serial = 'emulator-5554'
+adb -s $serial install --no-incremental -r <before-fixture-apk>
+$activity = (adb -s $serial shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER $app | Select-Object -Last 1).Trim()
+adb -s $serial shell am force-stop $app
+adb -s $serial shell am start -n $activity --ez channelwave.performance.metadata false
+# Check this process's log for Fixture ready before proceeding.
+$fixturePid = (adb -s $serial shell pidof $app).Trim()
+adb -s $serial logcat -d --pid=$fixturePid -s ChannelWavePerf:I
+adb -s $serial shell am force-stop $app
+adb -s $serial shell "run-as $app sqlite3 files/ChannelWave/library.db '.backup cache/list-loading-seed.db'"
+node tests/android/measure-list-loading.mjs artifacts/android-list-loading/before
+
+adb -s $serial install --no-incremental -r <after-fixture-apk>
+node tests/android/measure-list-loading.mjs artifacts/android-list-loading/after
+```
+
+Preserve the app's data and seed file between installs. The runner restores that
+same snapshot before every process launch, then checks the reuse mode and exact
+live track count after startup. Both output folders should have the same seed
+SHA-256 in `environment.json`. The expected count is 10,000 by default. Set
+`CHANNELWAVE_PERF_TRACKS` in both runs if using a deliberately smaller pristine
+snapshot.
+
+The runner alternates metadata paused and active, records first and repeated list
+openings, counts track queries in a 20-second idle interval, and samples Android
+frame deadlines during swipes. An active sample requires a metadata read and
+commit for the same track inside that idle interval. A paused sample requires
+zero metadata events and zero persisted scans. Invalid trials retain sample
+errors and any available managed log and frame data.
+
+`CHANNELWAVE_PERF_RUNS` controls the number of paired trials. Set
+`CHANNELWAVE_EMULATOR` and `CHANNELWAVE_ADB_PORT` to select the emulator and ADB
+server. `CHANNELWAVE_PERF_RESUME=1` reuses validated samples for the same installed
+APK, seed, runner protocol, and measured device configuration in that output
+folder. Keep the emulator setup and host load comparable across both runs.
+
+### Tracks and search
+
 Use a dedicated Android 16 x64 emulator in portrait. Build the opt-in Debug fixture with the usual Android SDK and JDK properties. The fixture installs as `dev.channelwave.app.performance` and seeds 10,000 tracks into its own SQLite database on every process launch. It uses the regular MAUI library and metadata scanner with synthetic Telegram and media inputs.
 
 ```powershell
+dotnet restore ChannelWave.slnx --locked-mode
 dotnet build ChannelWave.slnx --no-restore
 dotnet restore src/ChannelWave.Host.Maui --locked-mode -p:ChannelWaveTarget=net10.0-android -p:ChannelWaveLibraryPerformance=true
 dotnet build src/ChannelWave.Host.Maui -c Debug -f net10.0-android --no-restore `

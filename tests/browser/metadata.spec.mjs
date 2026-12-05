@@ -168,6 +168,19 @@ test('automatic tags arriving in an open editor preserve a local correction in p
     expect((await stored(page)).titleOverride).toBeNull();
 });
 
+test('automatic tags can add a song to the currently filtered results', async ({ page }) => {
+    await setup(page, { hold: true });
+    await expect.poll(() => page.evaluate(() => typeof globalThis.releaseMetadataRequest)).toBe('function');
+
+    const search = page.getByRole('searchbox', { name: 'Search your indexed library' });
+    await search.fill('Automatic فارسی');
+    await search.press('Enter');
+    await expect(page.getByRole('status').filter({ hasText: '0 matches shown' })).toBeVisible();
+    await page.evaluate(() => releaseMetadataRequest());
+
+    await expect(page.locator('.track .music-track-title strong')).toHaveText('Automatic فارسی');
+});
+
 test('foreground streaming drains a held metadata request and survives background cancellation', async ({ page }) => {
     await setup(page, { hold: true });
     await expect.poll(() => page.evaluate(() => metadataRequests.length), { timeout: 15000 }).toBe(1);

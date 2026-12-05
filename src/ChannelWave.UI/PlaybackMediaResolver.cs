@@ -14,6 +14,20 @@ public sealed class PlaybackMediaResolver(ILibraryRepository library, IRuntimeHo
         return (await host.OfflineTracksAsync(account, ct)).FirstOrDefault(t => t.Id == id && t.Origin.AccountId == account);
     }
 
+    public async Task<IReadOnlyDictionary<Guid, Track>> ResolveManyAsync(long account, IReadOnlyCollection<Guid> ids, CancellationToken ct)
+    {
+        if (session.AccountId is { } connected && connected != account) throw new OperationCanceledException("The Telegram account changed.", ct);
+        var missing = ids.ToHashSet();
+        if (missing.Count == 0) return new Dictionary<Guid, Track>();
+        var found = (await library.TracksByIdAsync(account, missing, ct)).ToDictionary(track => track.Id);
+        missing.ExceptWith(found.Keys);
+        if (missing.Count > 0)
+            foreach (var track in await host.OfflineTracksAsync(account, ct))
+                if (track.Origin.AccountId == account && missing.Remove(track.Id)) found.Add(track.Id, track);
+        if (session.AccountId is { } active && active != account) throw new OperationCanceledException("The Telegram account changed.", ct);
+        return found;
+    }
+
     public async Task<PreparedMedia> PrepareAsync(Track requested, bool offlineOnly, CancellationToken ct)
     {
         var track = await ResolveAsync(requested.Origin.AccountId, requested.Id, ct)

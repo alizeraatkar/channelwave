@@ -30,10 +30,7 @@ public sealed class NativeOfflineStore(string root, ILibraryRepository library)
         try
         {
             var copies = await ReadAsync(account.Value, ct);
-            var current = new Dictionary<Guid, Track>();
-            foreach (var batch in copies.Select(c => c.Track.Id).Chunk(500))
-                foreach (var track in await library.SearchAsync(account.Value, new LibrarySearchRequest(new(), Playlist: batch, Limit: batch.Length), ct))
-                    current[track.Id] = track;
+            var current = (await library.TracksByIdAsync(account.Value, copies.Select(c => c.Track.Id).ToArray(), ct)).ToDictionary(track => track.Id);
             var folder = AccountRoot(account.Value);
             if (Directory.Exists(folder))
             {

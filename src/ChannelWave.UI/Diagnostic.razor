@@ -62,7 +62,7 @@ else
         { <p role="status">This playlist is no longer available. Your other music is unchanged. <button class="subtle-button" @onclick='() => Navigate("library")'>Open Library</button></p> }
         @if (page == "library")
         {
-            <LibraryLanding Overview="overview" PlaylistCount="AllPlaylists.Count" OfflineCount="offlineCopies.Count(c => c.Health == OfflineHealth.Saved)" SourceCount="sources.Count" OnNavigate="OpenCategory" OnFilter="OpenSavedFilter" />
+            <LibraryLanding Overview="@(presentation.Account == HomeAccount ? overview : null)" PlaylistCount="AllPlaylists.Count" OfflineCount="offlineCopies.Count(c => c.Health == OfflineHealth.Saved)" SourceCount="sources.Count" OnNavigate="OpenCategory" OnFilter="OpenSavedFilter" />
         }
         @if (page == "customize") { <HomeTabEditor Playlists="AllPlaylists" OnDone="Back" /> }
         @if (page == "playlists") { <PlaylistCatalog Playlists="AllPlaylists" Display="Display" OnDisplay="ChangeDisplay" OnSelect="SelectPlaylist" OnEdit="EditPlaylist" Busy="busy" /> }
@@ -302,7 +302,11 @@ else
         loadedLimit = restoredItemLimit;
         if (music is not null) await music.ResetAsync(clearSearch: route.Length == 1 && destination != "search", notify: false);
         if (music is not null && selectedChannel is { } restoredSource) await music.FilterSource(restoredSource, notify: false);
-        if (destination is "tracks" or "search" or "favorites" or "playlist" or "offline" || overview is null || destination == "library" && presentationDirty || presentation.Account != (Session.AccountId ?? Playback.ListeningAccount)) await LoadLibraryAsync();
+        var account = Session.AccountId ?? Playback.ListeningAccount;
+        if (destination is "tracks" or "search" or "favorites" or "playlist" or "offline"
+            || destination == "library" && (overview is null || presentationDirty)
+            || destination == "home" && homeMusicAccount != account || presentation.Account != account) await LoadLibraryAsync();
+        else libraryReadCancellation?.Cancel();
     }
     private async Task ChangeLibraryView(string value) { navigationVersion++; if (value == "all") { browseMode = "tracks"; browseGroup = browseLabel = null; if (generalOrder == LibraryOrder.Album) generalOrder = LibraryOrder.AddedNewest; } libraryView = value; page = value switch { "favorites" => "favorites", "playlist" => "playlist", "offline" => "offline", _ => "tracks" }; loadedLimit = 100; focusPage = true; await LoadLibraryAsync(); }
     private async Task OpenSource(Source source)
@@ -360,7 +364,7 @@ else
     private readonly HashSet<Guid> observedCompletedSaves = [];
     private Task transferRefresh = Task.CompletedTask;
     private Task OfflineChanged() => Run(async () => { offlineCopies = await Host.OfflineCopiesAsync(Session.AccountId, lifetime.Token); HomeState.Invalidate(); await Refresh(); });
-    private Task MetadataChanged(Track track) { HomeState.UpdateTracks([track]); return Refresh(); }
+    private Task MetadataChanged(Track track) { HomeState.UpdateTracks([track]); presentationDirty = true; return Refresh(); }
     private readonly Dictionary<Guid, Track> pendingMetadata = [];
     private bool backgroundRefreshPending, libraryRefreshRequired, homeRefreshRequired, presentationDirty;
     private int lastSyncPages;
@@ -370,7 +374,6 @@ else
         {
             if (disposed || cleanupPending || Session.AccountId != track.Origin.AccountId) return;
             pendingMetadata[track.Id] = track;
-            libraryRefreshRequired = true;
             ScheduleBackgroundRefresh();
         });
     }
@@ -630,7 +633,10 @@ else
     }
     private void BackgroundProgressChanged()
     {
-        if (!disposed) _ = InvokeAsync(() => { if (!disposed && !cleanupPending) ScheduleBackgroundRefresh(); });
+        if (!disposed) _ = InvokeAsync(() =>
+        {
+            if (!disposed && !cleanupPending && page is "settings" or "channels") ScheduleBackgroundRefresh();
+        });
     }
     private void ScheduleBackgroundRefresh()
     {
@@ -648,27 +654,42 @@ else
                 await Task.Delay(250, lifetime.Token);
                 if (disposed || cleanupPending) return;
                 using var activity = libraryRefreshActivity.StartActivity("Refresh after background changes");
+                var render = page is "settings" or "channels";
                 var sourceChanges = pendingSources.ToArray(); pendingSources.Clear();
                 foreach (var source in sourceChanges) await Playback.ReconcileSourceAsync(source.Account, source.Chat, lifetime.Token);
-                var updates = pendingMetadata.Values.Where(t => t.Origin.AccountId == Session.AccountId).ToDictionary(t => t.Id);
-                pendingMetadata.Clear();
+                // A read already in flight can return an older row. Apply pending metadata after it publishes.
+                var updates = libraryLoadState == LibraryLoadState.Idle
+                    ? pendingMetadata.Values.Where(t => t.Origin.AccountId == Session.AccountId).ToDictionary(t => t.Id) : [];
+                if (libraryLoadState == LibraryLoadState.Idle) pendingMetadata.Clear();
                 if (updates.Count > 0)
                 {
-                    if (tracks.Any(t => updates.ContainsKey(t.Id))) tracks = tracks.Select(t => updates.GetValueOrDefault(t.Id, t)).ToArray();
-                    if (offlineTracks.Any(t => updates.ContainsKey(t.Id))) offlineTracks = offlineTracks.Select(t => updates.GetValueOrDefault(t.Id, t)).ToArray();
-                    foreach (var track in updates.Values) music?.UpdatePresentedTrack(track);
+                    var updatedTracks = HomeSessionState.ApplyMetadata(tracks, updates);
+                    var updatedOffline = HomeSessionState.ApplyMetadata(offlineTracks, updates);
+                    render |= !ReferenceEquals(tracks, updatedTracks) || !ReferenceEquals(offlineTracks, updatedOffline);
+                    tracks = updatedTracks; offlineTracks = updatedOffline;
+                    if (groupCovers.Keys.Any(updates.ContainsKey))
+                    {
+                        groupCovers = groupCovers.ToDictionary(pair => pair.Key, pair => updates.TryGetValue(pair.Key, out var update)
+                            ? HomeSessionState.MergeMetadata(pair.Value, update) : pair.Value);
+                        render = true;
+                    }
+                    render |= music?.UpdatePresentedMetadata(updates) == true;
+                    var revision = HomeState.Revision;
                     HomeState.UpdateTracks(updates.Values, automatic: true);
+                    render |= page == "home" && HomeState.Revision != revision;
+                    presentationDirty = true;
                 }
-                var refresh = libraryRefreshRequired; libraryRefreshRequired = false;
+                var refresh = libraryRefreshRequired || updates.Count > 0 && (page == "library" || MetadataAffectsResults(CurrentContext));
+                libraryRefreshRequired = false;
                 var refreshHome = homeRefreshRequired; homeRefreshRequired = false;
                 if (refresh)
                 {
-                    if (refreshHome) HomeState.Invalidate();
+                    if (refreshHome) { HomeState.Invalidate(); homeMusicAccount = null; presentationDirty = true; }
                     if (refreshHome || page is "tracks" or "search" or "favorites" or "playlist" or "offline" or "library") await Refresh();
                     else presentationDirty = true;
                 }
                 if (Sync.Progress.Phase is "completed" or "paused" or "failed") channelMessage = null;
-                StateHasChanged();
+                if (render || refresh) StateHasChanged();
             }
         }
         catch (OperationCanceledException) when (disposed || lifetime.IsCancellationRequested) { }
@@ -729,6 +750,7 @@ else
             {
                 libraryReadCancellation = null;
                 libraryLoadState = LibraryLoadState.Idle;
+                if (!disposed && pendingMetadata.Count > 0) ScheduleBackgroundRefresh();
                 // A navigation load can supersede the authorization-triggered read.
                 // Restore workers after whichever account-scoped read actually commits.
                 if (!disposed && libraryLoadError is null) QueueWorkerRestore();
@@ -771,11 +793,11 @@ else
         var context = CurrentContext;
         var sessionAccount = context.Account;
         var reuseCollections = (searchOnly || more) && loadedContext is not null && loadedContext.Account == sessionAccount;
-        var currentQuery = context.Criteria; var currentView = context.View; var chat = context.Chat;
+        var currentQuery = context.Criteria; var currentView = context.View;
         var limit = more ? 100 : loadedLimit; var offset = more ? GroupListing ? browseGroups.Length : tracks.Count : 0;
         bool IsCurrent() => !disposed && !cleanupPending && version == refreshVersion
             && context == CurrentContext && !ct.IsCancellationRequested && !lifetime.IsCancellationRequested;
-        var saved = reuseCollections ? offlineTracks : Host.CanSaveOffline ? await Host.OfflineTracksAsync(sessionAccount, ct) : [];
+        IReadOnlyList<Track> saved = offlineTracks;
         if (currentView == "offline" && Host.CanSaveOffline)
         {
             var copies = await Host.OfflineCopiesAsync(sessionAccount, ct);
@@ -783,6 +805,7 @@ else
             offlineCopies = copies;
             saved = copies.Select(c => c.Track).ToArray();
         }
+        else if (!reuseCollections) saved = Host.CanSaveOffline ? await Host.OfflineTracksAsync(sessionAccount, ct) : [];
         if (!IsCurrent()) return;
         if (currentView == "offline")
         {
@@ -799,7 +822,7 @@ else
             return;
         }
         if (sessionAccount is not { } account) return;
-        if (!more && !searchOnly) await RefreshPresentationAsync(account, ct);
+        if (!more && !searchOnly) await BindPresentationAsync(account, ct);
         var refreshedSources = reuseCollections ? sources : await Library.SourcesAsync(account, ct);
         if (!IsCurrent()) return;
         if (!reuseCollections)
@@ -832,6 +855,22 @@ else
             if (!IsCurrent()) return;
             offlineTracks = saved; sources = refreshedSources; playlist = savedList; playlists = savedLists;
             loadedContext = context;
+            if (context.Page == "home" && homeMusicAccount != account)
+            {
+                var first = await Library.SearchAsync(account, new LibrarySearchRequest(new(), Limit: 1), ct);
+                if (IsCurrent()) { homeHasMusic = first.Count > 0; homeMusicAccount = account; }
+            }
+            else if (context.Page == "library")
+            {
+                var counts = await Library.OverviewAsync(account, ct);
+                var copies = Host.CanSaveOffline ? await Host.OfflineCopiesAsync(account, ct) : null;
+                if (IsCurrent())
+                {
+                    overview = counts; presentationDirty = false;
+                    homeHasMusic = counts.Tracks > 0; homeMusicAccount = account;
+                    if (copies is not null) offlineCopies = copies;
+                }
+            }
             return;
         }
         var activeList = savedLists.FirstOrDefault(p => p.Id == context.Playlist)
@@ -844,23 +883,21 @@ else
         {
             var groups = await Library.GroupsAsync(account, request, browseMode, ct);
             var covers = more ? new Dictionary<Guid, Track>(groupCovers) : new Dictionary<Guid, Track>();
-            foreach (var group in groups.Take(limit))
-            {
-                if (!IsCurrent()) return;
-                if (await Library.TrackAsync(account, group.ArtworkTrack, ct) is { } cover) covers[cover.Id] = cover;
-            }
+            if (!IsCurrent()) return;
+            var coverIds = groups.Take(limit).Select(group => group.ArtworkTrack).Distinct().ToArray();
+            foreach (var cover in await Library.TracksByIdAsync(account, coverIds, ct)) covers[cover.Id] = cover;
             if (!IsCurrent()) return;
             canLoadMore = groups.Length > limit; browseGroups = (more ? browseGroups.Concat(groups.Take(limit)) : groups.Take(limit)).DistinctBy(g => g.Key).ToArray();
             groupCovers = covers; loadedLimit = Math.Max(100, browseGroups.Length); tracks = []; sources = refreshedSources;
             playlist = savedList; playlists = savedLists; offlineTracks = saved; loadedContext = context;
-            await Library.SaveStateAsync(account, "library-browse-v1", JsonSerializer.Serialize(BrowseState), ct);
+            await SaveBrowseAsync(account, ct);
             return;
         }
         var refreshed = await Library.SearchAsync(account, request, ct);
         if (!IsCurrent()) return;
         offlineTracks = saved; sources = refreshedSources; playlist = savedList; playlists = savedLists;
         PublishTracks(refreshed, limit, more); loadedContext = context;
-        await Library.SaveStateAsync(account, "library-browse-v1", JsonSerializer.Serialize(BrowseState), ct);
+        await SaveBrowseAsync(account, ct);
     }
     private void PublishTracks(IReadOnlyList<Track> pageTracks, int limit, bool append)
     {
@@ -902,6 +939,7 @@ else
             foreach (var copy in await Host.OfflineCopiesAsync(channel.AccountId, lifetime.Token))
                 if (copy.Track.Origin.ChatId == channel.ChatId) await Host.RemoveOfflineAsync(copy.Track, lifetime.Token);
             var removed = await Sync.UnindexAsync(channel, lifetime.Token);
+            homeMusicAccount = null; presentationDirty = true;
             await presentation.ReconcileSourceTabsAsync(channel.AccountId, await Library.SourcesAsync(channel.AccountId, lifetime.Token));
             if (music is not null) await music.RemoveTracksAsync(removed); else await Playback.RemoveTracksAsync(removed);
             HomeState.Invalidate(); await Refresh(); unindexMessage = $"Unindexed {channel.Name}. You can index it again whenever you like.";
@@ -967,7 +1005,7 @@ else
             await Catalog.PauseAsync(preserveResume: true);
             lifetime.Cancel(); await syncRefresh; await Playback.StopAsync(); await Playback.BindListeningAsync(null);
             logoutPrepared = true;
-            tracks = []; offlineTracks = []; sources = []; input = ""; searchCriteria = new(); homeHasMusic = false; HomeState.Bind(null); browseAccount = null; browseGroups = []; groupCovers = []; browseMode = "tracks"; browseGroup = browseLabel = null;
+            tracks = []; offlineTracks = []; sources = []; input = ""; searchCriteria = new(); homeHasMusic = false; homeMusicAccount = null; overview = null; HomeState.Bind(null); browseAccount = null; browseGroups = []; groupCovers = []; browseMode = "tracks"; browseGroup = browseLabel = null;
             channelMessage = channelError = indexError = null; ResetPlaylists();
         }
         if (!logoutClosed)

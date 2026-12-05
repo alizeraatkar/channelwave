@@ -13,6 +13,7 @@ public partial class Diagnostic
     private LibraryGroup[] browseGroups = [];
     private Dictionary<Guid, Track> groupCovers = [];
     private long? browseAccount;
+    private (long Account, string? Json)? savedBrowseState;
     private bool routeHasBrowse, homeHasMusic;
     private long homeRevision => HomeState.Revision;
     private RenderFragment GroupResults => builder => {
@@ -22,6 +23,16 @@ public partial class Diagnostic
         builder.AddAttribute(7, "CanLoadMore", canLoadMore); builder.AddAttribute(8, "OnLoadMore", EventCallback.Factory.Create(this, LoadMoreMusic)); builder.CloseComponent();
     };
     private bool GroupListing => page is "tracks" or "search" && browseMode is "artists" or "albums" && browseGroup is null;
+    private static bool MetadataAffectsResults(LibraryContext context)
+    {
+        if (context.Page is not ("tracks" or "search" or "favorites" or "playlist" or "offline")) return false;
+        if (context.Mode is "artists" or "albums" && (context.Group is not null || context.Page is "tracks" or "search")) return true;
+        if (!string.IsNullOrWhiteSpace(context.Criteria.Text) || !string.IsNullOrWhiteSpace(context.Criteria.Title)
+            || !string.IsNullOrWhiteSpace(context.Criteria.Artist)) return true;
+        return context.View == "playlist"
+            ? context.Sort is PlaylistSort.Title or PlaylistSort.TitleDescending or PlaylistSort.Artist or PlaylistSort.ArtistDescending
+            : context.Order is LibraryOrder.Title or LibraryOrder.TitleDescending or LibraryOrder.Artist or LibraryOrder.ArtistDescending or LibraryOrder.Album;
+    }
     private sealed record BrowsePreferences(string Mode, string? Group, string? Label, LibraryOrder Order, LibrarySearchCriteria Criteria, long? Source, string HomeTab = "all", Guid? PlaylistId = null, PlaylistSort PlaylistOrder = PlaylistSort.Custom, Guid? FilterId = null);
     private BrowsePreferences BrowseState => new(browseMode, browseGroup, browseLabel, generalOrder, searchCriteria, selectedChannel, homeTab, selectedPlaylist, playlistSort, savedFilterId);
     private string DiscoveryContext => JsonSerializer.Serialize(BrowseState);
@@ -55,6 +66,7 @@ public partial class Diagnostic
         if (browseAccount == account) return;
         browseGroups = []; groupCovers = []; homeHasMusic = false;
         var saved = await Library.ReadStateAsync(account, "library-browse-v1", ct);
+        savedBrowseState = (account, saved);
         if (!routeHasBrowse)
         {
             browseMode = "tracks"; browseGroup = browseLabel = null; generalOrder = LibraryOrder.AddedNewest;
@@ -63,6 +75,15 @@ public partial class Diagnostic
                 catch (Exception e) when (e is JsonException or ArgumentException) { }
         }
         browseAccount = account; routeHasBrowse = false;
+    }
+
+    private async Task SaveBrowseAsync(long account, CancellationToken ct)
+    {
+        var state = (Account: account, Json: JsonSerializer.Serialize(BrowseState));
+        if (savedBrowseState == state) return;
+        savedBrowseState = null;
+        await Library.SaveStateAsync(account, "library-browse-v1", state.Json, ct);
+        if (browseAccount == account && !ct.IsCancellationRequested) savedBrowseState = state;
     }
     private LibrarySearchRequest DiscoveryRequest(LibraryContext context, Guid[]? offlineIds, int offset, int limit)
         => new(GroupListing && page == "search" ? context.Criteria with { Text = "" } : context.Criteria, context.View == "favorites", context.Chat,
