@@ -254,42 +254,6 @@ public sealed partial class SqliteLibrary(string path) : ILibraryRepository, ILi
         return ids.Where(found.ContainsKey).Select(id => found[id]).ToArray();
     }
 
-    private async Task<IReadOnlyList<Track>> ReadNewestPageAsync(LibraryDb db, long account, LibrarySearchRequest request, CancellationToken ct)
-    {
-        var saved = await db.Documents.AsNoTracking().Where(row => row.Account == account && row.Key == AddedBaselineDocumentKey)
-            .Select(row => row.Json).SingleOrDefaultAsync(ct);
-        DateTimeOffset baseline;
-        if (saved is not null) baseline = JsonSerializer.Deserialize<DateTimeOffset>(saved);
-        else
-        {
-            await writes.WaitAsync(ct);
-            try
-            {
-                baseline = await EnsureAddedBaselineAsync(db, account, ct);
-                await db.SaveChangesAsync(ct);
-            }
-            finally { writes.Release(); }
-        }
-        var baselineTicks = baseline.UtcTicks - DateTimeOffset.UnixEpoch.UtcTicks;
-        var likedOnly = request.Favorites || request.Criteria.LikedOnly;
-        // Keep DateTimeOffset's UTC and 100 ns ordering. SQLite's date functions round fractions to milliseconds.
-        var page = await db.Database.SqlQuery<string>($"""
-            WITH dates AS (
-                SELECT Identity, json_extract(Json, '$.AddedAt') AS Added FROM Tracks
-                WHERE Account = {account} AND ({likedOnly} = 0 OR json_extract(Json, '$.Favorite') = 1)
-            ), selected AS (
-                SELECT Identity, COALESCE(
-                    unixepoch(substr(Added, 1, 19) || substr(Added, -6)) * 10000000
-                    + CAST(substr(substr(Added, 20, length(Added) - 25) || '0000000', 2, 7) AS INTEGER), {baselineTicks}) AS AddedTicks
-                FROM dates ORDER BY AddedTicks DESC, Identity LIMIT {request.Limit} OFFSET {request.Offset}
-            )
-            SELECT Tracks.Json AS Value FROM selected JOIN Tracks ON Tracks.Account = {account} AND Tracks.Identity = selected.Identity
-            ORDER BY selected.AddedTicks DESC, selected.Identity
-            """).ToArrayAsync(ct);
-        ct.ThrowIfCancellationRequested();
-        return page.Select(json => JsonSerializer.Deserialize<Track>(json)!).ToArray();
-    }
-
     private async Task<LibrarySearchRow[]> ReadSearchRowsAsync(long account, CancellationToken ct)
     {
         await writes.WaitAsync(ct);

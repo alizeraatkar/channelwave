@@ -49,6 +49,13 @@ internal static class LibraryPerformanceFixture
                 ActivitySource.AddActivityListener(Listener);
                 await Task.Run(() => PrepareAsync(services, withMetadata, reuseLibrary));
                 Android.Util.Log.Info(LogTag, $"Fixture ready. UI thread {Environment.CurrentManagedThreadId}. Metadata {withMetadata}.");
+                Android.Util.Log.Info(LogTag, JsonSerializer.Serialize(new
+                {
+                    fixtureProtocol = 2,
+                    reuseLibrary,
+                    metadata = withMetadata,
+                    readyAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                }));
                 window.Page = new MainPage();
             }
             catch (Exception error)
@@ -142,6 +149,7 @@ internal static class LibraryPerformanceFixture
     {
         public async Task<IReadOnlyMediaFile> OpenAsync(Track track, CancellationToken ct)
         {
+            LogMetadata("read", track);
             await Task.Delay(125, ct);
             // A FLAC Vorbis comment block is enough for the real bounded tag reader.
             using var stream = new MemoryStream();
@@ -156,7 +164,21 @@ internal static class LibraryPerformanceFixture
             return new FixtureFile(stream.ToArray());
         }
 
-        public Task ObserveAsync(Track track, byte[]? artwork, CancellationToken ct) => Task.CompletedTask;
+        public Task ObserveAsync(Track track, byte[]? artwork, CancellationToken ct)
+        {
+            // MetadataScanner calls ObserveAsync with the saved row after committing it.
+            if (artwork is null && track.MetadataScan?.Status == MetadataScanStatus.Completed)
+                LogMetadata("commit", track);
+            return Task.CompletedTask;
+        }
+
+        private static void LogMetadata(string metadataEvent, Track track)
+            => Android.Util.Log.Info(LogTag, JsonSerializer.Serialize(new
+            {
+                metadataEvent,
+                trackId = track.Id,
+                at = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+            }));
     }
 
     private sealed class FixtureFile(byte[] bytes) : IReadOnlyMediaFile
