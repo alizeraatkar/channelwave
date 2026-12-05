@@ -14,12 +14,14 @@ public static class LibraryDiscovery
         PlaylistSort.Oldest => LibraryOrder.PublishedOldest, PlaylistSort.Shortest => LibraryOrder.Shortest,
         PlaylistSort.Longest => LibraryOrder.Longest, _ => null
     };
-    public static string? ArtistKey(Track track) => string.IsNullOrWhiteSpace(track.PerformerOverride)
-        && string.IsNullOrWhiteSpace(track.EmbeddedMetadata?.Artist) && string.IsNullOrWhiteSpace(track.OriginalPerformer)
-        ? null : Metadata.Normalize(track.Performer) is { Length: > 0 } key ? key : null;
-    public static string? AlbumKey(Track track) => ArtistKey(track) is { } artist
-        && Metadata.Normalize(track.EmbeddedMetadata?.Album ?? "") is { Length: > 0 } album
-        ? $"{artist.Length}:{artist}{album}" : null;
+    public static string? ArtistKey(Track track) => ArtistKey(track.Performer, track.OriginalPerformer, track.PerformerOverride, track.EmbeddedMetadata?.Artist);
+    public static string? ArtistKey(string performer, string? originalPerformer, string? performerOverride, string? embeddedArtist)
+        => string.IsNullOrWhiteSpace(performerOverride) && string.IsNullOrWhiteSpace(embeddedArtist) && string.IsNullOrWhiteSpace(originalPerformer)
+            ? null : Metadata.Normalize(performer) is { Length: > 0 } key ? key : null;
+    public static string? AlbumKey(Track track) => AlbumKey(ArtistKey(track), track.EmbeddedMetadata?.Album);
+    public static string? AlbumKey(string? artistKey, string? album) => artistKey is { } artist
+        && Metadata.Normalize(album ?? "") is { Length: > 0 } normalizedAlbum
+        ? $"{artist.Length}:{artist}{normalizedAlbum}" : null;
     public static int Number(string? value) => int.TryParse(value?.Split('/')[0], out var number) && number > 0 ? number : 0;
     public static IEnumerable<LibrarySearchRow> Order(IEnumerable<LibrarySearchRow> rows, LibraryOrder order)
     {

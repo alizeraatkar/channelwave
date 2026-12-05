@@ -137,6 +137,52 @@ public sealed class DiscoveryTests
     private static void Cleanup(string path) { SqliteConnection.ClearAllPools(); foreach (var suffix in new[] { "", "-wal", "-shm" }) if (File.Exists(path + suffix)) File.Delete(path + suffix); }
 
     [Fact]
+    public async Task Added_newest_pages_agree_with_search_for_legacy_dates_offsets_and_ties()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "channelwave-newest-" + Guid.NewGuid() + ".sqlite");
+        var baseline = DateTimeOffset.UnixEpoch.AddYears(50);
+        var latest = baseline.AddTicks(1);
+        Track[] tracks = [Track(1), Track(2) with { AddedAt = latest.ToOffset(TimeSpan.FromMinutes(210)) },
+            Track(3) with { AddedAt = latest }, Track(4) with { AddedAt = baseline.AddTicks(-1) }, Track(10)];
+        try
+        {
+            await using var db = new SqliteLibrary(path);
+            await db.InitializeAsync(Token);
+            await db.SaveStateAsync(7, LibraryDiscovery.BaselineKey, JsonSerializer.Serialize(baseline), Token);
+            await using (var connection = new SqliteConnection("Data Source=" + path))
+            {
+                await connection.OpenAsync(Token);
+                foreach (var track in tracks)
+                {
+                    await using var command = connection.CreateCommand();
+                    command.CommandText = "INSERT INTO Tracks VALUES(7,@identity,@id,@search,@json)";
+                    command.Parameters.AddWithValue("@identity", track.Identity);
+                    command.Parameters.AddWithValue("@id", track.Id.ToString().ToUpperInvariant());
+                    command.Parameters.AddWithValue("@search", track.SearchText);
+                    command.Parameters.AddWithValue("@json", JsonSerializer.Serialize(track));
+                    await command.ExecuteNonQueryAsync(Token);
+                }
+            }
+
+            var request = new LibrarySearchRequest(new(), Order: LibraryOrder.AddedNewest, Limit: 2);
+            var page1 = await db.SearchAsync(7, request, Token);
+            var page2 = await db.SearchAsync(7, request with { Offset = 2 }, Token);
+            var page3 = await db.SearchAsync(7, request with { Offset = 4 }, Token);
+            var expected = await db.QueueTrackIdsAsync(7, request, Token);
+            var requested = await db.TracksByIdAsync(7, [tracks[1].Id, tracks[1].Id, tracks[4].Id, Guid.NewGuid()], Token);
+            var liked = await db.SearchAsync(7, request with { Criteria = new(LikedOnly: true), Offset = 1 }, Token);
+
+            Assert.Equal(new[] { tracks[1].Id, tracks[2].Id, tracks[0].Id, tracks[4].Id, tracks[3].Id }, expected);
+            Assert.Equal(expected, page1.Concat(page2).Concat(page3).Select(track => track.Id));
+            Assert.Equal(new[] { tracks[4].Id, tracks[3].Id }, liked.Select(track => track.Id));
+            Assert.Equal(2, requested.Count);
+            Assert.Contains(requested, track => track.Id == tracks[4].Id);
+            Assert.Empty(await db.TracksByIdAsync(8, [tracks[1].Id], Token));
+        }
+        finally { Cleanup(path); }
+    }
+
+    [Fact]
     public async Task Sqlite_library_reads_leave_the_calling_thread_and_cancel_a_superseded_query()
     {
         var path = Path.Combine(Path.GetTempPath(), "channelwave-search-worker-" + Guid.NewGuid() + ".sqlite");

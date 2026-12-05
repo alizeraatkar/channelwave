@@ -74,7 +74,7 @@
     private readonly CancellationTokenSource lifetime = new();
     private CancellationTokenSource? read;
     private ListeningEvent[] rows = [];
-    private Dictionary<Guid, Track?> currentTracks = [];
+    private IReadOnlyDictionary<Guid, Track> currentTracks = new Dictionary<Guid, Track>();
     private HashSet<Guid> saved = [];
     private readonly Stack<ListeningCursor?> previous = [];
     private ListeningCursor? cursor, next;
@@ -109,7 +109,7 @@
         if (disposed) return;
         read?.Cancel(); read?.Dispose(); read = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token); var token = read.Token;
         searchRevision++;
-        rows = []; currentTracks = []; saved = []; next = null;
+        rows = []; currentTracks = new Dictionary<Guid, Track>(); saved = []; next = null;
         loading = RangeValid; error = feedback = null;
         if (!RangeValid) return;
         try
@@ -118,8 +118,7 @@
             var queryFrom = From; var queryTo = To;
             var page = await store.HistoryAsync(Account, new(queryFrom, queryTo, search, SourceId,
                 trackFilter, qualification == "" ? null : qualification == "qualified", cursor), token);
-            var tracks = new Dictionary<Guid, Track?>();
-            foreach (var id in page.Items.Select(x => x.Track.Id).Distinct()) tracks[id] = await Media.ResolveAsync(Account, id, token);
+            var tracks = await Media.ResolveManyAsync(Account, page.Items.Select(x => x.Track.Id).Distinct().ToArray(), token);
             var offline = (await Host.OfflineCopiesAsync(Account, token)).Where(x => x.Health == OfflineHealth.Saved).Select(x => x.Track.Id).ToHashSet();
             token.ThrowIfCancellationRequested(); rows = page.Items; next = page.Next; currentTracks = tracks; saved = offline;
             loadedFrom = queryFrom; loadedTo = queryTo;

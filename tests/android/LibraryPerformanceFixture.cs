@@ -43,9 +43,11 @@ internal static class LibraryPerformanceFixture
             try
             {
                 var services = IPlatformApplication.Current!.Services;
-                var withMetadata = Platform.CurrentActivity?.Intent?.GetBooleanExtra("channelwave.performance.metadata", false) == true;
+                var intent = Platform.CurrentActivity?.Intent;
+                var withMetadata = intent?.GetBooleanExtra("channelwave.performance.metadata", false) == true;
+                var reuseLibrary = intent?.GetBooleanExtra("channelwave.performance.reuse", false) == true;
                 ActivitySource.AddActivityListener(Listener);
-                await Task.Run(() => SeedAsync(services, withMetadata));
+                await Task.Run(() => PrepareAsync(services, withMetadata, reuseLibrary));
                 Android.Util.Log.Info(LogTag, $"Fixture ready. UI thread {Environment.CurrentManagedThreadId}. Metadata {withMetadata}.");
                 window.Page = new MainPage();
             }
@@ -57,24 +59,19 @@ internal static class LibraryPerformanceFixture
         }
     }
 
-    private static async Task SeedAsync(IServiceProvider services, bool withMetadata)
+    private static async Task PrepareAsync(IServiceProvider services, bool withMetadata, bool reuseLibrary)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         var ct = timeout.Token;
         var library = services.GetRequiredService<ILibraryRepository>();
         await library.InitializeAsync(ct);
-        await library.ClearAccountAsync(Account, ct);
-        var source = new Source(Account, -100123, "Performance fixture", HistoryComplete: true);
-        var publication = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
-        var tracks = Enumerable.Range(1, TrackCount).Select(index =>
+        if (reuseLibrary)
         {
-            var title = $"Performance song {index:D5}";
-            var artist = $"Fixture artist {index % 100:D2}";
-            return new Track(new Guid(index, 0, 0, new byte[8]), new(Account, source.ChatId, 100_000 + index, source.Name, false),
-                new($"remote-{index}", $"media-{index}", index, $"track-{index}.flac", "audio/flac", 100),
-                title, artist, title, artist, 180, publication);
-        });
-        foreach (var batch in tracks.Chunk(500)) await library.SavePageAsync(source, batch, ct);
+            var sources = await library.SourcesAsync(Account, ct);
+            if (!sources.Any(item => item.ChatId == -100123 && item.Name == "Performance fixture"))
+                throw new InvalidOperationException("The pre-seeded synthetic fixture library is required.");
+        }
+        else await SeedAsync(library, ct);
         await library.SaveStateAsync(Account, "automatic-metadata-v1", withMetadata ? "true" : "false", ct);
         await library.SaveStateAsync(Account, "library-browse-v1", """{"Mode":"tracks","Order":6,"Criteria":{}}""", ct);
 
@@ -88,6 +85,22 @@ internal static class LibraryPerformanceFixture
             await ready.Task.WaitAsync(ct);
         }
         finally { session.Changed -= Changed; }
+    }
+
+    private static async Task SeedAsync(ILibraryRepository library, CancellationToken ct)
+    {
+        await library.ClearAccountAsync(Account, ct);
+        var source = new Source(Account, -100123, "Performance fixture", HistoryComplete: true);
+        var publication = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var tracks = Enumerable.Range(1, TrackCount).Select(index =>
+        {
+            var title = $"Performance song {index:D5}";
+            var artist = $"Fixture artist {index % 100:D2}";
+            return new Track(new Guid(index, 0, 0, new byte[8]), new(Account, source.ChatId, 100_000 + index, source.Name, false),
+                new($"remote-{index}", $"media-{index}", index, $"track-{index}.flac", "audio/flac", 100),
+                title, artist, title, artist, 180, publication);
+        });
+        foreach (var batch in tracks.Chunk(500)) await library.SavePageAsync(source, batch, ct);
     }
 
     public sealed class FixtureTransport : ITdTransport

@@ -18,6 +18,7 @@ public sealed class HomeSessionState
         internal bool Fresh;
         internal Task? Pending;
         internal CancellationTokenSource? Read;
+        internal Dictionary<Guid, Track>? ReadMetadata;
     }
 
     private readonly object gate = new();
@@ -73,32 +74,49 @@ public sealed class HomeSessionState
         {
             var updates = tracks.Where(t => t.Origin.AccountId == Account).ToDictionary(t => t.Id);
             if (updates.Count == 0) return;
-            Revision++;
+            var changed = false;
             foreach (var pair in collections)
             {
                 var entry = pair.Value;
                 // Metadata cannot change membership/order in these default collections.
                 // Custom artist/album/filter queries must evaluate their membership again.
-                if (pair.Key.Tab is not ("new" or "liked" or "recent" or "playlists") || entry.Loading)
+                if (pair.Key.Tab is not ("new" or "liked" or "recent" or "playlists") || entry.Loading && !automatic)
                 {
+                    changed |= entry.Fresh || entry.Loading;
                     entry.Fresh = false; entry.Read?.Cancel(); entry.Pending = null;
                 }
-                if (entry.Snapshot is { } snapshot && snapshot.Items.Any(t => updates.ContainsKey(t.Id)))
-                    entry.Snapshot = snapshot with { Items = snapshot.Items.Select(t =>
+                else if (entry.Loading)
+                {
+                    entry.ReadMetadata ??= [];
+                    foreach (var (id, update) in updates) entry.ReadMetadata[id] = update;
+                }
+                if (entry.Snapshot is { } snapshot)
+                {
+                    var items = ApplyMetadata(snapshot.Items, updates, automatic);
+                    if (!ReferenceEquals(items, snapshot.Items))
                     {
-                        if (!updates.TryGetValue(t.Id, out var update) || !Metadata.IsSameMedia(t, update)) return t;
-                        // A queued scan can arrive after a favorite, source or local-label edit.
-                        var next = update with { Favorite = t.Favorite, Available = t.Available,
-                            Origin = t.Origin with { Message = update.Origin.Message } };
-                        return !automatic ? next : next with
-                        {
-                            TitleOverride = t.TitleOverride, PerformerOverride = t.PerformerOverride,
-                            Title = t.TitleOverride ?? (string.IsNullOrWhiteSpace(update.EmbeddedMetadata?.Title) ? t.OriginalTitle : update.EmbeddedMetadata.Title),
-                            Performer = t.PerformerOverride ?? (string.IsNullOrWhiteSpace(update.EmbeddedMetadata?.Artist) ? t.OriginalPerformer : update.EmbeddedMetadata.Artist)
-                        };
-                    }).ToArray() };
+                        entry.Snapshot = snapshot with { Items = items };
+                        changed = true;
+                    }
+                }
             }
+            if (changed) Revision++;
         }
+    }
+
+    internal static IReadOnlyList<Track> ApplyMetadata(IReadOnlyList<Track> items, IReadOnlyDictionary<Guid, Track> updates, bool automatic = true)
+    {
+        if (!items.Any(t => updates.ContainsKey(t.Id))) return items;
+        return items.Select(t => updates.TryGetValue(t.Id, out var update) ? MergeMetadata(t, update, automatic) : t).ToArray();
+    }
+
+    internal static Track MergeMetadata(Track current, Track update, bool automatic = true)
+    {
+        if (current.Origin.AccountId != update.Origin.AccountId || !Metadata.IsSameMedia(current, update)) return current;
+        if (!automatic) return update with { Favorite = current.Favorite, Available = current.Available, Origin = current.Origin with { Message = update.Origin.Message } };
+        if (current.Origin.Protected) return current;
+        return Metadata.ApplyOverrides(current with { EmbeddedMetadata = update.EmbeddedMetadata, MetadataScan = update.MetadataScan },
+            current.TitleOverride, current.PerformerOverride);
     }
 
     public Collection Get(long account, string tab, bool preview, string fingerprint)
@@ -124,7 +142,7 @@ public sealed class HomeSessionState
             if (entry.Pending is { } pending) return pending;
             if (!append && entry.Fresh) return Task.CompletedTask;
             var cancellation = new CancellationTokenSource();
-            entry.Read = cancellation; entry.Error = null;
+            entry.Read = cancellation; entry.Error = null; entry.ReadMetadata = null;
             // Yield before calling the adapter so Pending is assigned even for synchronous adapters.
             return entry.Pending = ReadCoreAsync(entry, cancellation, append, read);
         }
@@ -140,7 +158,10 @@ public sealed class HomeSessionState
             var result = await read(entry.Snapshot, cancellation.Token);
             lock (gate)
                 if (!cancellation.IsCancellationRequested && entry.Read == cancellation)
-                { entry.Snapshot = result; entry.Fresh = true; entry.FailedAppend = false; }
+                {
+                    if (entry.ReadMetadata is { } updates) result = result with { Items = ApplyMetadata(result.Items, updates) };
+                    entry.Snapshot = result; entry.Fresh = true; entry.FailedAppend = false;
+                }
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception e)
@@ -152,7 +173,7 @@ public sealed class HomeSessionState
         finally
         {
             lock (gate)
-                if (entry.Read == cancellation) { entry.Pending = null; entry.Read = null; }
+                if (entry.Read == cancellation) { entry.Pending = null; entry.Read = null; entry.ReadMetadata = null; }
             cancellation.Dispose();
         }
     }

@@ -10,6 +10,7 @@ public partial class Diagnostic
 {
     private LibraryPresentationStore presentation = null!;
     private LibraryOverview? overview;
+    private long? homeMusicAccount;
     private TelegramIdentity? profile;
     private string homeTab = "all";
     private bool focusHomeTab;
@@ -65,12 +66,11 @@ public partial class Diagnostic
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception e) { if (!disposed && !cleanupPending) customizationError = Td.SafeError(e); }
     }
-    private async Task RefreshPresentationAsync(long account, CancellationToken ct)
+    private async Task BindPresentationAsync(long account, CancellationToken ct)
     {
         HomeState.Bind(account);
+        if (presentation.Account != account) { overview = null; homeMusicAccount = null; homeHasMusic = false; }
         await presentation.BindAsync(account, ct);
-        var counts = await Library.OverviewAsync(account, ct);
-        var copies = page == "library" && Host.CanSaveOffline ? await Host.OfflineCopiesAsync(account, ct) : null;
         var identity = Session.Identity;
         if (identity?.AccountId == account)
         {
@@ -83,9 +83,7 @@ public partial class Diagnostic
             catch (JsonException) { identity = null; }
         }
         if (cleanupPending || disposed || presentation.Account != account || (Session.AccountId ?? Playback.ListeningAccount) != account) return;
-        presentationDirty = false;
-        overview = counts; homeHasMusic = counts.Tracks > 0; profile = identity?.AccountId == account ? identity : null;
-        if (copies is not null) offlineCopies = copies;
+        profile = identity?.AccountId == account ? identity : null;
     }
     private async Task SelectHomeTab(string id)
     {

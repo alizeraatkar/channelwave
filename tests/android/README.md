@@ -27,6 +27,15 @@ whether that foreground launch was needed alongside the unmodified device report
 
 ## Library and search performance
 
+For list-opening latency and idle background queries, use `measure-list-loading.mjs` with the isolated Debug fixture. Launch the fixture once to prepare its synthetic database and wait for `Fixture ready` before running the script. The script reuses the prepared database, checks for the synthetic source, and resets the fixture's scan state between trials. Install the before and after APKs in place and write to separate output folders.
+
+```powershell
+node tests/android/measure-list-loading.mjs artifacts/android-list-loading/before
+node tests/android/measure-list-loading.mjs artifacts/android-list-loading/after
+```
+
+The runner alternates metadata paused and active, records first and repeated list openings, counts track queries during a 20-second idle interval, and samples Android frame deadlines during swipes. `CHANNELWAVE_PERF_RUNS` controls the number of paired trials. Set `CHANNELWAVE_EMULATOR` and `CHANNELWAVE_ADB_PORT` to select a dedicated emulator and ADB server. Set `CHANNELWAVE_PERF_RESUME=1` to reuse completed samples from the same APK, fixture database, and output folder after a connection interruption.
+
 Use a dedicated Android 16 x64 emulator in portrait. Build the opt-in Debug fixture with the usual Android SDK and JDK properties. The fixture installs as `dev.channelwave.app.performance` and seeds 10,000 tracks into its own SQLite database on every process launch. It uses the regular MAUI library and metadata scanner with synthetic Telegram and media inputs.
 
 ```powershell

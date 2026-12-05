@@ -855,13 +855,20 @@ export async function searchLibraryAdvanced(account, requestJson) {
     }
     const selected = matches.slice(request.offset, request.offset + request.limit);
     if (request.idsOnly) return JSON.stringify(selected.map(row => row.id));
+    return JSON.stringify(await tracksById(account, selected.map(row => row.id)));
+}
+export async function readTracksById(account, ids) {
+    await openLibrary();
+    return JSON.stringify(await tracksById(account, ids));
+}
+async function tracksById(account, ids) {
     const found = [];
-    for (let i = 0; i < selected.length; i += 500) {
+    for (let i = 0; i < ids.length; i += 500) {
         const index = database.transaction('tracks').objectStore('tracks').index('accountId');
-        const batch = await Promise.all(selected.slice(i, i + 500).map(row => result(index.get([account, row.id]))));
+        const batch = await Promise.all(ids.slice(i, i + 500).map(id => result(index.get([account, id]))));
         found.push(...batch.filter(Boolean));
     }
-    return JSON.stringify(found);
+    return found;
 }
 export async function readTrack(account, id) {
     await openLibrary();
