@@ -16,7 +16,9 @@ reported rather than changing repository visibility.
 ## Policy and versions
 
 `.github/release.json` owns the initial version floor, toolchain, platform
-settings and Android build floor. Until the first stable release, pushes continue
+settings and Android build floor. The floor is 31 because signed Android builds
+through 0.2.21 were distributed outside GitHub Releases. Until the first stable
+release, pushes continue
 its beta cycle (`0.1.0-beta.4`, `0.1.0-beta.5`, ...).
 
 After a stable release, the pipeline reads every commit since its tag and chooses

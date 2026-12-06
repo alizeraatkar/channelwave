@@ -1,7 +1,7 @@
 {
   "baseVersion": "0.1.0",
   "channel": "beta",
-  "minimumBuildNumber": 6,
+  "minimumBuildNumber": 31,
   "toolchain": {
     "sdk": "10.0.302",
     "workload": "10.0.302.1",

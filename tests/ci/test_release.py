@@ -67,7 +67,7 @@ class FakeGitHub:
 
 class ReleaseTests(unittest.TestCase):
     def setUp(self):
-        self.config = release.read_config()
+        self.config = release.read_config() | {'minimumBuildNumber': 6}
         for name, value in self.config['platforms'].items():
             value['enabled'] = name == 'android'
             if not value['enabled']: value.setdefault('reason', 'Disabled in synthetic test')
@@ -86,6 +86,10 @@ class ReleaseTests(unittest.TestCase):
     def test_next_beta_and_android_upgrade_number(self):
         value = self.reserve()
         self.assertEqual(value['tag'], 'v0.1.0-beta.4'); self.assertEqual(value['buildNumber'], 7)
+
+    def test_release_config_upgrades_previously_distributed_android_builds(self):
+        value = release.reservation(self.api, release.read_config(), SHA, '42')
+        self.assertGreater(value['buildNumber'], 31)
 
     def test_rerun_reuses_reservation_without_writes(self):
         value = self.reserve(); self.api.writes.clear()
