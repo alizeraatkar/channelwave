@@ -253,9 +253,55 @@
 
 /* Song identity opens a preview; transport and source actions stay independent. */
 .music-tracks { display: grid; gap: 8px; }
-.music-tracks.virtual-tracks { display: block; overflow-anchor: none; }
+.music-tracks.virtual-tracks { display: block; overflow-anchor: none; --virtual-row-estimate: 88px; }
 .virtual-tracks:not(.virtual-grid) > :is(.music-track, .home-track) { margin-bottom: 8px; }
-.track-spacer { pointer-events: none; }
+@media (max-width: 1099px) { .music-tracks.virtual-tracks { --virtual-row-estimate: 124px; } }
+.music-tracks.virtual-tracks.groups-list { --virtual-row-estimate: 72px; }
+.track-spacer {
+    position: relative;
+    pointer-events: none;
+    --placeholder-art: var(--line, #ffffff14);
+    --placeholder-copy: var(--raised, #ffffff0d);
+}
+/* Paint directly on the spacers so compositor scrolling has content before .NET responds. */
+.virtual-tracks:not(.virtual-grid) > .track-spacer {
+    --art-size: 56px;
+    --row-pitch: var(--virtual-placeholder-pitch, var(--virtual-row-estimate));
+    --art-top: max(0px, calc((var(--row-pitch) - var(--art-size) - 8px) / 2));
+    --title-top: calc(var(--art-top) + 11px);
+    --subtitle-top: calc(var(--title-top) + 17px);
+    --title-start: calc(var(--art-size) + 22px);
+    background-image:
+        linear-gradient(to bottom, transparent var(--art-top), var(--placeholder-art) 0 calc(var(--art-top) + var(--art-size)), transparent 0),
+        linear-gradient(to bottom, transparent var(--title-top), var(--placeholder-copy) 0 calc(var(--title-top) + 9px), transparent 0),
+        linear-gradient(to bottom, transparent var(--subtitle-top), var(--placeholder-copy) 0 calc(var(--subtitle-top) + 6px), transparent 0);
+    background-size: var(--art-size) var(--row-pitch), min(36%, 180px) var(--row-pitch), min(24%, 110px) var(--row-pitch);
+    background-position: 10px top, var(--title-start) top, var(--title-start) top;
+    background-repeat: repeat-y;
+}
+.virtual-tracks:not(.virtual-grid).groups-list > .track-spacer { --art-size: 48px; }
+.home-collection .virtual-tracks:not(.virtual-grid) > .track-spacer { --art-size: 64px; }
+@media (max-width: 760px) { .home-collection .virtual-tracks:not(.virtual-grid) > .track-spacer { --art-size: 48px; } }
+.virtual-grid > .track-spacer {
+    --grid-gap: var(--virtual-grid-gap, 16px);
+    --card-width: calc((100% + var(--grid-gap)) / var(--virtual-columns, 2));
+    --card-pitch: var(--virtual-placeholder-pitch, var(--virtual-grid-pitch, 250px));
+    --card-art-height: min(var(--virtual-grid-cover, 150px), max(0px, calc(var(--card-pitch) - 32px)));
+}
+.virtual-grid > .track-spacer::before,
+.virtual-grid > .track-spacer::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+}
+.virtual-grid > .track-spacer::before {
+    background: repeating-linear-gradient(to right, var(--placeholder-art) 0 calc(var(--card-width) - var(--grid-gap)), transparent 0 var(--card-width));
+    mask-image: repeating-linear-gradient(to bottom, #000 0 var(--card-art-height), transparent 0 var(--card-pitch));
+}
+.virtual-grid > .track-spacer::after {
+    background: repeating-linear-gradient(to right, var(--placeholder-copy) 0 calc(var(--card-width) * .6), transparent 0 var(--card-width));
+    mask-image: repeating-linear-gradient(to bottom, transparent 0 calc(var(--card-art-height) + 12px), #000 0 calc(var(--card-art-height) + 21px), transparent 0 var(--card-pitch));
+}
 .library-filter-actions { display: flex; align-items: flex-end; gap: 8px; min-width: 0; }
 .library-filter-actions .music-channel-filter { flex: 1; }
 .library-filter-actions > button { height: 48px; width: 44px; }

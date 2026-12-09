@@ -113,13 +113,158 @@ test('a viewport settles only after its requested managed window has rendered', 
     });
     expect(await page.evaluate(() => windowsRequested)).toBeGreaterThan(0);
     expect(await page.evaluate(() => viewportSettled)).toBe(0);
-    await page.evaluate(() => {
+    await page.evaluate(async () => {
         const element = document.getElementById('tracks');
         element.dataset.windowRevision = String(windowsRequested);
+        element.dataset.windowGeneration = '0';
+        viewportModule.refreshViewport(element);
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+    expect(await page.evaluate(() => viewportSettled)).toBe(0);
+    await page.evaluate(() => {
+        const element = document.getElementById('tracks');
+        element.dataset.windowGeneration = '1';
         viewportModule.refreshViewport(element);
     });
     await expect.poll(() => page.evaluate(() => viewportSettled)).toBeGreaterThan(0);
     await page.evaluate(() => viewportModule.unwatchViewport(document.getElementById('tracks')));
+});
+
+for (const [variant, cssClass, rowHeight] of [
+    ['tracks', '', 116], ['artists', 'groups-list', 64], ['grid', 'virtual-grid', 291]
+]) {
+    test(`${variant} paint placeholders during a six-screen jump and coalesce later scrolls`, async ({ page }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        const [module, music, redesign] = await Promise.all([
+            readFile('src/ChannelWave.UI/wwwroot/track-viewport.js', 'utf8'),
+            readFile('src/ChannelWave.UI/wwwroot/music.css', 'utf8'),
+            readFile('src/ChannelWave.UI/wwwroot/redesign.css', 'utf8')
+        ]);
+        await page.route('**/viewport-under-test.js', route => route.fulfill({ contentType: 'text/javascript', body: module }));
+        await page.addStyleTag({ content: music + '\n' + redesign });
+        const samples = await page.evaluate(async ({ cssClass, rowHeight }) => {
+            const main = document.getElementById('main-content');
+            main.style.width = '358px';
+            main.innerHTML = `<div class="music-tracks virtual-tracks ${cssClass}" data-window-revision="0"></div>`;
+            const list = main.firstElementChild;
+            const { watchViewport, configureViewport, unwatchViewport } = await import('/viewport-under-test.js');
+            const requests = [];
+            let loadRequests = 0;
+            watchViewport(list, { invokeMethodAsync: async (method, ...args) => {
+                if (method !== 'WindowChangedAsync') { loadRequests++; return; }
+                if (args.length !== 3) throw new Error('The managed viewport expects three arguments');
+                requests.push(args);
+            } });
+            configureViewport(list, Array.from({ length: 200 }, (_, i) => String(i)), 1, true, true, false, false);
+
+            const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+            const waitForWindow = async () => {
+                for (let i = 0; i < 30 && !requests.length; i++) await frame();
+                if (!requests.length) throw new Error('Expected a viewport render request');
+            };
+            function commit() {
+                const [blocks, tail, owner] = requests.shift();
+                const spacer = height => `<div class="track-spacer" aria-hidden="true" style="height:${height}px"></div>`;
+                list.innerHTML = blocks.map(({ start, end, before }) => spacer(before) + Array.from({ length: end - start }, (_, i) =>
+                    `<article data-track-key="${start + i}" style="height:${rowHeight}px;margin-bottom:${cssClass === 'virtual-grid' ? 0 : 8}px">Song ${start + i}</article>`).join('')).join('') + spacer(tail);
+                list.dataset.windowRevision = Number(list.dataset.windowRevision) + 1;
+                list.dataset.windowGeneration = owner;
+            }
+            function sample() {
+                const panel = main.getBoundingClientRect();
+                const intersects = node => {
+                    const box = node.getBoundingClientRect();
+                    return box.height > 0 && box.bottom > panel.top && box.top < panel.bottom;
+                };
+                const rows = [...list.querySelectorAll('[data-track-key]')];
+                const visibleRows = rows.filter(intersects).map(row => Number(row.dataset.trackKey));
+                const hasPlaceholder = [...list.querySelectorAll('.track-spacer[aria-hidden="true"]')].some(node =>
+                    intersects(node) && (getComputedStyle(node).backgroundImage !== 'none'
+                        || getComputedStyle(node, '::before').maskImage !== 'none'));
+                return { visibleRows, hasPlaceholder, top: main.scrollTop, mounted: rows.length };
+            }
+
+            try {
+                await waitForWindow();
+                commit();
+                await frame(); await frame();
+                for (let i = 0; i < 3 && requests.length; i++) { commit(); await frame(); await frame(); }
+                if (requests.length) throw new Error('The starting viewport did not settle');
+                main.scrollTop = main.clientHeight * 6;
+                const immediate = sample();
+                await waitForWindow();
+                main.scrollTop += main.clientHeight * 3;
+                await frame(); await frame(); await frame();
+                const pending = sample();
+                const queuedWhileWaiting = requests.length;
+                commit();
+                await waitForWindow();
+                commit();
+                await frame();
+                const forward = sample();
+
+                main.scrollTop = 0;
+                const reverseGap = sample();
+                await waitForWindow();
+                commit();
+                await frame();
+                return { immediate, pending, queuedWhileWaiting, forward, reverseGap, back: sample(), loadRequests };
+            } finally { unwatchViewport(list); }
+        }, { cssClass, rowHeight });
+
+        for (const gap of [samples.immediate, samples.pending, samples.reverseGap]) {
+            expect(gap.visibleRows).toEqual([]);
+            expect(gap.hasPlaceholder).toBe(true);
+        }
+        expect(samples.queuedWhileWaiting).toBe(1);
+        expect(samples.forward.visibleRows[0]).toBeGreaterThan(0);
+        expect(samples.forward.top).toBe(samples.pending.top);
+        expect(samples.back.visibleRows[0]).toBe(0);
+        expect(samples.back.top).toBe(0);
+        expect(Math.max(samples.forward.mounted, samples.back.mounted)).toBeLessThanOrEqual(60);
+        expect(samples.loadRequests).toBe(0);
+    });
+}
+
+test('returning to a Home tab restores its position after leaving a pending viewport render', async ({ page }) => {
+    const source = await readFile('src/ChannelWave.UI/wwwroot/track-viewport.js', 'utf8');
+    await page.route('**/_content/ChannelWave.UI/track-viewport.js', route => route.fulfill({ contentType: 'text/javascript', body:
+        source.replace('export function watchViewport(', 'function bindViewport(') + `
+        export function watchViewport(element, reference) {
+            bindViewport(element, { invokeMethodAsync: async (method, ...args) => {
+                if (window.holdNextHomeRender && method === 'WindowChangedAsync' && element.closest('#home-tab-content')) {
+                    window.holdNextHomeRender = false;
+                    await new Promise(resolve => { window.releaseHomeRender = resolve; });
+                }
+                return reference.invokeMethodAsync(method, ...args);
+            } });
+        }` }));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await seedPerformance(page, 500);
+    await openRoot(page, 'Home');
+    await page.getByRole('tab', { name: 'New', exact: true }).click();
+    await page.getByRole('button', { name: 'List view', exact: true }).click();
+    await expect(page.locator('#main-content')).not.toHaveAttribute('data-home-restoring', 'true');
+    await page.locator('#main-content').evaluate(main => {
+        window.holdNextHomeRender = true;
+        main.scrollTop = 3400;
+    });
+    await page.waitForFunction(() => typeof window.releaseHomeRender === 'function');
+
+    await page.getByRole('tab', { name: 'Liked', exact: true }).click();
+    await page.evaluate(() => window.releaseHomeRender());
+    await page.getByRole('tab', { name: 'New', exact: true }).click();
+
+    const main = page.locator('#main-content');
+    await expect(main).not.toHaveAttribute('data-home-restoring', 'true');
+    await expect.poll(() => main.evaluate(element => Math.abs(element.scrollTop - 3400))).toBeLessThan(80);
+    await expect.poll(() => main.evaluate(element => {
+        const panel = element.getBoundingClientRect();
+        return [...element.querySelectorAll('#home-tab-content [data-track-key]')].some(row => {
+            const bounds = row.getBoundingClientRect();
+            return bounds.bottom > panel.top && bounds.top < panel.bottom;
+        });
+    })).toBe(true);
 });
 
 test('Home preserves the latest position when leaving before the scroll event is delivered', async ({ page }) => {

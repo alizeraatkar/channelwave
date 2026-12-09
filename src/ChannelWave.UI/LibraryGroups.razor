@@ -1,5 +1,5 @@
 @using ChannelWave.Core
-<CollectionViewport Items="Groups" ItemKey="g => g.Key" Class="@(Display == CollectionDisplay.List ? "discovery-groups groups-list" : "discovery-groups")" Grid="@(Display == CollectionDisplay.Grid)" Context="@($"{Mode}:{Display}")" Enabled="true" CanLoadMore="CanLoadMore" Loading="Loading" OnLoadMore="OnLoadMore" Version="Covers">
+<CollectionViewport Items="Groups" ItemKey="g => g.Key" Class="@(Display == CollectionDisplay.List ? "discovery-groups groups-list" : "discovery-groups")" Grid="@(Display == CollectionDisplay.Grid)" Context="@($"{Context}:{Mode}:{Display}")" Enabled="true" CanLoadMore="CanLoadMore" Loading="Loading" OnLoadMore="OnLoadMore" Version="Covers">
     <RowTemplate Context="group">
         <div class="discovery-group" @key="group.Key" data-track-key="@group.Key">
             <button class="discovery-group-open" aria-label="@($"Open {(Mode == "albums" ? "album" : "artist")} {group.Label}{(group.Artist.Length > 0 ? $" by {group.Artist}" : "")}")" @onclick="() => OnOpen.InvokeAsync(group)">
@@ -31,6 +31,7 @@
         catch (Exception e) { error = e.Message; }
     }
     [Parameter] public string Mode { get; set; } = "artists";
+    [Parameter] public string Context { get; set; } = "";
     [Parameter] public IReadOnlyList<LibraryGroup> Groups { get; set; } = [];
     [Parameter] public IReadOnlyDictionary<Guid, Track> Covers { get; set; } = new Dictionary<Guid, Track>();
     [Parameter] public bool Loading { get; set; }

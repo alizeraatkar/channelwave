@@ -20,7 +20,8 @@ public partial class Diagnostic
         builder.OpenComponent<LibraryGroups>(0); builder.AddAttribute(1, "Mode", browseMode); builder.AddAttribute(2, "Groups", browseGroups);
         builder.AddAttribute(3, "Covers", groupCovers); builder.AddAttribute(6, "Display", Display); builder.AddAttribute(4, "Loading", libraryLoadState is LibraryLoadState.Refreshing or LibraryLoadState.LoadingMore);
         builder.AddAttribute(5, "OnOpen", EventCallback.Factory.Create<LibraryGroup>(this, OpenBrowseGroup));
-        builder.AddAttribute(7, "CanLoadMore", canLoadMore); builder.AddAttribute(8, "OnLoadMore", EventCallback.Factory.Create(this, LoadMoreMusic)); builder.CloseComponent();
+        builder.AddAttribute(7, "CanLoadMore", canLoadMore); builder.AddAttribute(8, "OnLoadMore", EventCallback.Factory.Create(this, LoadMoreMusic));
+        builder.AddAttribute(9, nameof(LibraryGroups.Context), $"{page}:{Session.AccountId}:{DiscoveryContext}"); builder.CloseComponent();
     };
     private bool GroupListing => page is "tracks" or "search" && browseMode is "artists" or "albums" && browseGroup is null;
     private static bool MetadataAffectsResults(LibraryContext context)

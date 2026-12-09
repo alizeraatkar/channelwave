@@ -4,7 +4,7 @@
 @implements IAsyncDisposable
 @inject IJSRuntime JS
 
-<div class="music-tracks virtual-tracks @(Grid ? "virtual-grid" : "")" @ref="element" data-loaded-count="@Items.Count" data-window-revision="@windowRevision" data-render-revision="@renderRevision">
+<div class="music-tracks virtual-tracks @(Grid ? "virtual-grid" : "")" @ref="element" data-loaded-count="@Items.Count" data-window-revision="@windowRevision" data-window-generation="@windowGeneration" data-render-revision="@renderRevision">
     @foreach (var block in blocks)
     {
         <div class="track-spacer" aria-hidden="true" style="height:@Pixels(block.Before)"></div>
@@ -37,7 +37,7 @@
     private string? previousContext;
     private Block[] blocks = [];
     private double tail;
-    private long generation, windowRevision, renderRevision;
+    private long generation, windowGeneration, windowRevision, renderRevision;
     private bool render = true, configure = true, disposed;
     private static string Pixels(double value) => Math.Max(0, value).ToString("0.###", CultureInfo.InvariantCulture) + "px";
 
@@ -80,7 +80,7 @@
     public Task WindowChangedAsync(Block[] next, double remaining, long owner) => InvokeAsync(() =>
     {
         if (disposed || owner != generation) return;
-        blocks = next; tail = remaining; windowRevision++; render = true; StateHasChanged();
+        blocks = next; tail = remaining; windowGeneration = owner; windowRevision++; render = true; StateHasChanged();
     });
     [JSInvokable]
     public Task LoadMoreAsync(long owner) => InvokeAsync(async () =>
