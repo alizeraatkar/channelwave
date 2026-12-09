@@ -113,7 +113,10 @@ test('progress updates and player dialogs preserve the library panel position', 
     expect(await panel.evaluate(el => el.scrollTop)).toBe(before);
     await dock(page).getByRole('button', { name: 'Open full-screen player' }).click();
     await full(page).getByRole('button', { name: 'More actions', exact: true }).click();
+    const actions = page.getByRole('dialog', { name: 'Song actions', exact: true });
+    await expect(actions).toBeVisible();
     await page.keyboard.press('Escape');
+    await expect(actions).not.toBeVisible();
     await expect(full(page)).toBeVisible();
     await expect(panel).toHaveCSS('overflow-y', 'hidden');
     await full(page).getByRole('button', { name: 'Minimize player', exact: true }).click();
