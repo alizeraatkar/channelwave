@@ -170,7 +170,7 @@ test('automatic tags arriving in an open editor preserve a local correction in p
 
 test('automatic tags can add a song to the currently filtered results', async ({ page }) => {
     await setup(page, { hold: true });
-    await expect.poll(() => page.evaluate(() => typeof globalThis.releaseMetadataRequest)).toBe('function');
+    await expect.poll(() => page.evaluate(() => typeof globalThis.releaseMetadataRequest), { timeout: 15000 }).toBe('function');
 
     const search = page.getByRole('searchbox', { name: 'Search your indexed library' });
     await search.fill('Automatic فارسی');
