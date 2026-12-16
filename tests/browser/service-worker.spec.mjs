@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures/test.mjs';
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import { createHash } from 'node:crypto';

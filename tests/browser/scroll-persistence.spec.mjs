@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures/test.mjs';
 import { readFile } from 'node:fs/promises';
 import { seedPerformance } from './fixtures/performance.mjs';
 import { openRoot } from './fixtures/telegram.mjs';

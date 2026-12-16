@@ -1,5 +1,5 @@
 import { openRoot } from './fixtures/telegram.mjs';
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures/test.mjs';
 import fs from 'node:fs/promises';
 import { installTelegramFixture, connectFixture, addFixtureSource, openLibrary, openDownloads, clickTrackAction } from './fixtures/telegram.mjs';
 

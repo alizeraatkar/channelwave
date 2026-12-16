@@ -1,5 +1,5 @@
 import { openRoot } from './fixtures/telegram.mjs';
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures/test.mjs';
 import fs from 'node:fs/promises';
 import { savePreparedExport, installTelegramFixture, openLibrary, openChannels, clickTrackAction, selectChannel, stopPlayback, addFixtureSource, connectFixture } from './fixtures/telegram.mjs';
 const modulePath = '/_content/ChannelWave.Platform.Browser/channelwave.js';

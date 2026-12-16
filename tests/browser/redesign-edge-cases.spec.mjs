@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures/test.mjs';
 import { seed } from './fixtures/redesign.mjs';
 import { openRoot, openCategory } from './fixtures/telegram.mjs';
 

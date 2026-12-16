@@ -1,5 +1,5 @@
 import { openRoot } from './fixtures/telegram.mjs';
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures/test.mjs';
 import { expectLoadedTracks } from './fixtures/library.mjs';
 import { installTelegramFixture, openLibrary, openChannels, clickTrackAction, connectFixture, addFixtureSource, savePreparedExport } from './fixtures/telegram.mjs';
 

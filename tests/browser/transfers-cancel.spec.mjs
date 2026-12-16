@@ -1,5 +1,5 @@
 import { openRoot } from './fixtures/telegram.mjs';
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures/test.mjs';
 import { installTelegramFixture, connectFixture, addFixtureSource, openLibrary, openChannels, clickTrackAction } from './fixtures/telegram.mjs';
 
 for (const action of ['cancel', 'sign out', 'remove source']) {

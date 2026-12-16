@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures/test.mjs';
 import { installTelegramFixture, openLibrary, clickTrackAction, selectChannel } from './fixtures/telegram.mjs';
 
 // Native Apple hosts use native storage/audio, not the browser service-worker

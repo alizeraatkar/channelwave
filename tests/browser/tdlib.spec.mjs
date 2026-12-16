@@ -1,5 +1,5 @@
 import { openRoot } from './fixtures/telegram.mjs';
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures/test.mjs';
 
 test('real pinned TDLib initializes in a worker without account credentials or external networking', async ({ page, context, baseURL }) => {
     test.skip(process.env.CHANNELWAVE_VERIFY_TDWEB !== '1', 'Build and audit the pinned tdweb assets, then set CHANNELWAVE_VERIFY_TDWEB=1. This is an explicit integration gate.');
