@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures/test.mjs';
 
 test('web app advertises a standalone install with full-size icons', async ({ page, browserName }) => {
     await page.goto('/');

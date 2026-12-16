@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures/test.mjs';
 import fs from 'node:fs/promises';
 import { seed } from './fixtures/redesign.mjs';
 import { openRoot, openChannels, clickTrackAction } from './fixtures/telegram.mjs';

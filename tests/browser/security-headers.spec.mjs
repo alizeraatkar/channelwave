@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures/test.mjs';
 import { installTelegramFixture, connectFixture } from './fixtures/telegram.mjs';
 import { securityHeaders } from '../../scripts/web-security.mjs';
 

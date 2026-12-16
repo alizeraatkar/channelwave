@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures/test.mjs';
 import fs from 'node:fs/promises';
 import { installLoadingGates } from './fixtures/loading.mjs';
 import { savePreparedExport, installTelegramFixture, openLibrary, clickTrackAction, connectFixture, addFixtureSource } from './fixtures/telegram.mjs';

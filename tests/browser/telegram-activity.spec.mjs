@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures/test.mjs';
 import { installTelegramFixture, connectFixture, openRoot, openChannels, setConnectionState, observeActivityStatus } from './fixtures/telegram.mjs';
 import { installLoadingGates } from './fixtures/loading.mjs';
 import { seed } from './fixtures/redesign.mjs';

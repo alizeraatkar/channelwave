@@ -1,6 +1,6 @@
 import { openRoot } from './fixtures/telegram.mjs';
 import { expectLoadedTracks } from './fixtures/library.mjs';
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures/test.mjs';
 import { installTelegramFixture, openLibrary, clickTrackAction, stopPlayback, connectFixture } from './fixtures/telegram.mjs';
 import fs from 'node:fs/promises';
 

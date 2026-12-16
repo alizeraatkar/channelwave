@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures/test.mjs';
 import { installTelegramFixture, connectFixture, addFixtureSource, openLibrary, openRoot, clickTrackAction } from './fixtures/telegram.mjs';
 
 const modulePath = '/_content/ChannelWave.Platform.Browser/channelwave.js';
