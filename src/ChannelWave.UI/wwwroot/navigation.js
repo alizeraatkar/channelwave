@@ -27,7 +27,7 @@ export function watchHomeScroll(reference, account, view, top) {
     const state = { top, remember: () => { sample(); return flush(); } };
     homeScroll = state;
     const stopRestoring = () => {
-        restoring = false; observer.disconnect(); clearTimeout(timer);
+        restoring = false; observer.disconnect(); clearTimeout(timer); cancelAnimationFrame(frame);
         content.removeEventListener('channelwaveviewportsettled', settled);
         if (homeScroll === state) delete content.dataset.homeRestoring;
     };
@@ -38,8 +38,10 @@ export function watchHomeScroll(reference, account, view, top) {
         if (!content.querySelector('.virtual-tracks') && content.scrollHeight - content.clientHeight >= top - 2) stopRestoring();
     };
     const settled = () => {
-        restore();
-        if (content.scrollHeight - content.clientHeight >= top - 2) stopRestoring();
+        // A window measured at a clamped position can make the target reachable.
+        // Keep anchor adjustments disabled until the window at the target settles.
+        if (Math.abs(content.scrollTop - top) <= 2) stopRestoring();
+        else restore();
     };
     content.addEventListener('channelwaveviewportsettled', settled);
     const observer = new MutationObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(restore); });
@@ -57,7 +59,7 @@ export function watchHomeScroll(reference, account, view, top) {
     return { dispose: async () => {
         // The next tab may already have rendered: persist the cached position.
         const saved = flush();
-        disposed = true; cancelAnimationFrame(frame); stopRestoring();
+        disposed = true; stopRestoring();
         content.removeEventListener('scroll', remember);
         if (homeScroll === state) homeScroll = null;
         await saved;

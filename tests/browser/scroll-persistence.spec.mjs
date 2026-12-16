@@ -97,6 +97,28 @@ test('scroll clamping after Home is removed cannot overwrite its captured positi
     expect(await page.evaluate(() => saves)).toEqual([{ account: 700, view: 'new', top: 1800 }]);
 });
 
+test('Home waits for the viewport at the saved position after a clamped restore', async ({ page }) => {
+    const positions = await page.evaluate(async () => {
+        await watcher.dispose();
+        const main = document.getElementById('main-content');
+        const list = main.querySelector('[data-loaded-count]');
+        list.className = 'virtual-tracks';
+        list.style.height = '1500px';
+        window.watcher = watchHome(700, 'new', 3400);
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        const clamped = main.scrollTop;
+
+        // The first window makes the destination reachable but was measured at the clamped offset.
+        list.style.height = '6000px';
+        main.dispatchEvent(new Event('channelwaveviewportsettled'));
+        const restored = main.scrollTop;
+        const restoring = main.dataset.homeRestoring === 'true';
+        main.dispatchEvent(new Event('channelwaveviewportsettled'));
+        return { clamped, restored, restoring, finished: !main.hasAttribute('data-home-restoring') };
+    });
+    expect(positions).toEqual({ clamped: 1000, restored: 3400, restoring: true, finished: true });
+});
+
 test('a viewport settles only after its requested managed window has rendered', async ({ page }) => {
     const source = await readFile('src/ChannelWave.UI/wwwroot/track-viewport.js', 'utf8');
     await page.route('**/viewport-under-test.js', route => route.fulfill({ contentType: 'text/javascript', body: source }));

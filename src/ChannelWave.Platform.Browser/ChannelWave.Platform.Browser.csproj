@@ -3,5 +3,6 @@
 <ItemGroup>
 <ProjectReference Include="../ChannelWave.Telegram/ChannelWave.Telegram.csproj" />
 <PackageReference Include="Microsoft.AspNetCore.Components.Web" />
+<PackageReference Include="Microsoft.Extensions.Validation" />
 </ItemGroup>
 </Project>
