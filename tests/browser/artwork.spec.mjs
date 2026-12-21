@@ -182,6 +182,7 @@ test('a cover discovered during playback reaches system metadata without restart
     const dialog = page.getByRole('dialog', { name: 'Edit details' });
     await dialog.getByRole('button', { name: 'Read tags', exact: true }).click();
     await expect(dialog.getByRole('button', { name: 'Cancel operation' })).toBeVisible();
+    await expect.poll(() => page.evaluate(() => typeof completeFixtureDownload)).toBe('function');
     await page.evaluate(() => completeFixtureDownload());
     await expect(dialog.getByAltText('Embedded artwork preview')).toBeVisible();
     expect(await page.evaluate(() => fixtureAudio.currentTime)).toBeGreaterThanOrEqual(before);
