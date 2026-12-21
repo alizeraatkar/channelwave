@@ -477,7 +477,7 @@ test('Cancel stream interrupts startup while Telegram is still sending the first
 });
 
 test('Stream starts before the remaining audio arrives and Stop invalidates its URL', async ({ page }) => {
-    await installTelegramFixture(page, 'progressive'); await page.goto('/');
+    await installTelegramFixture(page, 'long-stream'); await page.goto('/');
     await connectFixture(page);
     await addFixtureSource(page, ':)');
     await openLibrary(page);
@@ -486,10 +486,11 @@ test('Stream starts before the remaining audio arrives and Stop invalidates its 
     const player = page.getByRole('region', { name: 'Now playing', exact: true });
     await expect(player.getByRole('status')).toContainText('Streaming from Telegram');
     await expect.poll(() => page.evaluate(() => fixtureAudio.currentTime)).toBeGreaterThan(0);
+    await expect.poll(() => page.evaluate(() => typeof releaseFixtureStream)).toBe('function');
     expect(await page.evaluate(() => fixtureDownloads.every(x => x.limit > 0))).toBe(true);
     const url = await page.evaluate(() => fixtureAudio.src);
     await stopPlayback(page);
-    await page.evaluate(() => { fixtureHoldStream = false; globalThis.releaseFixtureStream?.(); });
+    await page.evaluate(() => { fixtureHoldStream = false; releaseFixtureStream(); });
     await expect(player).toHaveCount(0);
     expect(await page.evaluate(async url => (await fetch(url)).status, url)).toBe(410);
     expect(await page.evaluate(() => fixtureAudio.paused)).toBe(true);
