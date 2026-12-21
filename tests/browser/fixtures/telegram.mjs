@@ -35,19 +35,21 @@ export async function installTelegramFixture(page, playback = 'normal', { automa
             703: { title: 'Secret conversation', type: { '@type': 'chatTypeSecret', secret_chat_id: 1, user_id: 701 } },
             704: { title: 'Unknown chat type', type: { '@type': 'chatTypeFuture' } }
         };
-        let buffer = new ArrayBuffer(44 + 40000 * 2); const data = new DataView(buffer);
+        const sampleRate = playback === 'long-stream' ? 44100 : 8000;
+        const samples = sampleRate * (playback === 'long-stream' ? 30 : 5);
+        let buffer = new ArrayBuffer(44 + samples * 2); const data = new DataView(buffer);
         const text = (offset, value) => [...value].forEach((v, i) => data.setUint8(offset + i, v.charCodeAt(0)));
         text(0, 'RIFF'); data.setUint32(4, buffer.byteLength - 8, true); text(8, 'WAVE'); text(12, 'fmt '); data.setUint32(16, 16, true);
-        data.setUint16(20, 1, true); data.setUint16(22, 1, true); data.setUint32(24, 8000, true); data.setUint32(28, 16000, true);
-        data.setUint16(32, 2, true); data.setUint16(34, 16, true); text(36, 'data'); data.setUint32(40, 80000, true);
-        for (let i = 0; i < 40000; i++) data.setInt16(44 + i * 2, Math.sin(i * 2 * Math.PI * 440 / 8000) * 1500, true);
+        data.setUint16(20, 1, true); data.setUint16(22, 1, true); data.setUint32(24, sampleRate, true); data.setUint32(28, sampleRate * 2, true);
+        data.setUint16(32, 2, true); data.setUint16(34, 16, true); text(36, 'data'); data.setUint32(40, samples * 2, true);
+        for (let i = 0; i < samples; i++) data.setInt16(44 + i * 2, Math.sin(i * 2 * Math.PI * 440 / sampleRate) * 1500, true);
         if (encoded) buffer = Uint8Array.from(atob(encoded), c => c.charCodeAt(0)).buffer;
         const mime = encoded ? 'audio/mpeg' : 'audio/wav';
         const file = complete => ({ '@type': 'file', id: 1, size: buffer.byteLength, expected_size: buffer.byteLength,
             local: { is_downloading_completed: complete, is_downloading_active: !complete, downloaded_size: complete ? buffer.byteLength : 0 },
             remote: { id: 'fixture', unique_id: 'fixture-unique' } });
         const message = () => ({ '@type': 'message', id: 1, date: 1700000000, can_be_saved: playback !== 'protected',
-            content: { '@type': 'messageAudio', audio: { title: 'Café 🎵', performer: 'كِي آهنگ\u200cمن', duration: encoded ? 30 : 5,
+            content: { '@type': 'messageAudio', audio: { title: 'Café 🎵', performer: 'كِي آهنگ\u200cمن', duration: encoded ? 30 : samples / sampleRate,
                 file_name: encoded ? 'fixture.mp3' : 'fixture.wav', mime_type: mime, audio: file(false),
                 ...(globalThis.fixtureArtwork ? { album_cover_thumbnail: { file: { ...file(true), id: 9, size: fixtureArtwork.length } } } : {}) } } });
         const realPlay = HTMLMediaElement.prototype.play;
@@ -116,7 +118,7 @@ export async function installTelegramFixture(page, playback = 'normal', { automa
                         globalThis.fixtureDownloads.push({ offset: query.offset, limit: query.limit, synchronous: query.synchronous });
                         if (query.synchronous) {
                             if (globalThis.fixtureHoldFirstStream && !query.offset) await new Promise(resolve => { globalThis.releaseFixtureFirstStream = resolve; });
-                            if (globalThis.fixtureHoldStream && query.offset > 0) await new Promise(resolve => { globalThis.releaseFixtureStream = resolve; });
+                            if (globalThis.fixtureHoldStream && query.offset >= 1024 * 1024) await new Promise(resolve => { globalThis.releaseFixtureStream = resolve; });
                             return file(true);
                         }
                         globalThis.completeFixtureDownload = () => this.options.onUpdate({ '@type': 'updateFile', file: file(true) });
